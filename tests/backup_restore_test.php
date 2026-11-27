@@ -78,10 +78,10 @@ final class backup_restore_test extends \advanced_testcase {
     /**
      * On the same site the prototype is reused, not copied.
      *
-     * The question type's restorer runs in the root task and prefers the
-     * backed-up id when the uuid agrees, so the restored questions are already
-     * pointing at the original prototype before the manager's course point
-     * runs. Creating a copy here would leave that copy pointed at by nothing.
+     * Reuse is recorded as a mapping, and the mapping is what the question type
+     * resolves through in the after-restore stage, so the restored questions
+     * follow the prototype that was already here. Creating a copy would have
+     * taken them with it, leaving the original with nothing pointing at it.
      */
     public function test_a_same_site_restore_reuses_the_prototype(): void {
         global $DB;
@@ -115,9 +115,10 @@ final class backup_restore_test extends \advanced_testcase {
      *
      * This is also the test of the linking stage. The root task restores
      * questions before the course task restores the course's prototypes, so at
-     * the moment the question is written there is nothing of its name to
-     * resolve against and it is stored broken. Only `after_restore_question()`
-     * can fix it, and if it did not run the question would still be broken here.
+     * the moment the question is written there is nothing to resolve against
+     * and it is stored with a null prototype id. Only the after-restore stage
+     * can fix it, and if it did not run the question would still be broken
+     * here.
      */
     public function test_a_cross_site_restore_creates_the_prototype(): void {
         global $DB;
@@ -162,7 +163,7 @@ final class backup_restore_test extends \advanced_testcase {
         $this->assertSame(
             (int) $created->id,
             $this->resolved_prototype_id($restoredid),
-            'after_restore_question() did not link the restored question to its restored prototype.'
+            'The after-restore stage did not link the restored question to its restored prototype.'
         );
         $this->assertSame('SECOND', $this->resolved_template($restoredid));
     }
@@ -216,8 +217,11 @@ final class backup_restore_test extends \advanced_testcase {
      * restore that is otherwise fine is worse than landing the prototype under
      * a name an author can change.
      *
-     * The second half of this test records what happens to the *question* in
-     * that case, which is a known limitation rather than the intended result.
+     * The second half of this test is the clearest evidence that the question
+     * side resolves through the **id mapping**: the name the question remembers
+     * is the one the suffix has taken away, so a name-based link cannot reach
+     * the right prototype and a mapping-based one cannot miss it. It recorded a
+     * known limitation until 28 November, when the mapping closed it.
      */
     public function test_a_clashing_name_is_suffixed_rather_than_refused(): void {
         global $DB;
@@ -241,25 +245,22 @@ final class backup_restore_test extends \advanced_testcase {
         $this->assertSame('contested (2)', $created->name);
         $this->assertNotSame($incumbent->uuid, $created->uuid, 'Two prototypes were conflated by their name.');
 
-        // Recording a known limitation here, not asserting desired behaviour.
-        // The question is left pointing at the *incumbent* -- an unrelated
-        // prototype that merely shares the name -- because the question type's
-        // restorer resolved it by name in the root task, before this
-        // prototype had been restored and under a name it no longer carries.
-        // The linking stage cannot undo that: it only fills in a question with
-        // no prototype at all, and it matches by name, which the suffix has
-        // changed.
-        //
-        // Kept as a test so the behaviour is visible and any change to it is
-        // deliberate. Why the name fallback stays is argued under M5 in
-        // docs/v6/coderunner6-code-checks-and-milestones.md: a quiz-only
-        // restore has no course task, so nothing restores a prototype at all
-        // and the name is the only route there is.
+        // The question follows the prototype that travelled with it, under
+        // whatever name that prototype ended up with. Before the id mapping was
+        // consulted it was left pointing at the *incumbent* -- an unrelated
+        // prototype that merely shares a name -- and graded against its
+        // template.
         $restoredid = $this->restored_question_id($questionid, $newcourseid);
         $this->assertSame(
+            (int) $created->id,
+            $this->resolved_prototype_id($restoredid),
+            'The question was linked by name rather than through the id mapping.'
+        );
+        $this->assertSame('MINE', $this->resolved_template($restoredid));
+        $this->assertNotSame(
             (int) $incumbent->id,
             $this->resolved_prototype_id($restoredid),
-            'The known limitation has changed; see the M5 note on name fallback.'
+            'The question is grading against a prototype that merely shares its name.'
         );
     }
 
@@ -539,12 +540,13 @@ final class backup_restore_test extends \advanced_testcase {
      * question resolves through it. The duplication the identity hash guards
      * is quiz duplication, which has its own test below.
      *
-     * The work on this path is the *question type's* restorer rather than the
-     * manager's course point: an import is same-site, so `resolve_prototype()`
-     * trusts the backed-up id once the uuid agrees, and the question is
-     * pointing at the original before any prototype is restored. Checked by
-     * neutering that method, which fails this test; neutering the manager's
-     * uuid reuse does not.
+     * Both halves are load-bearing here, which was not so before the question
+     * side resolved through the id mapping: an import is same-site, so this
+     * class finds the prototype by uuid and maps it, and the question type then
+     * resolves that mapping in the after-restore stage. Checked by neutering
+     * each in turn -- without the uuid reuse there is no mapping, and without
+     * the question type's stage nothing reads it, and either way this test
+     * fails.
      */
     public function test_a_course_import_reuses_the_prototype(): void {
         global $DB;

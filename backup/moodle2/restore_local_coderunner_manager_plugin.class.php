@@ -26,37 +26,40 @@ defined('MOODLE_INTERNAL') || die();
 
 use local_coderunner_manager\prototype;
 use local_coderunner_manager\prototype_repository;
-use qtype_coderunner\v6\question_cache;
 
 /**
  * Prototype data read back from a course backup.
  *
  * **An existing prototype is reused, never duplicated.** A prototype arriving
  * in a backup is matched by uuid against what the site already holds, anywhere
- * on it, and only created when there is no match. That is what keeps a restore
- * consistent with the question side: the question type's
- * `restore_qtype_coderunner_plugin::resolve_prototype()` runs in the root task,
- * before this class has created anything, and prefers the backed-up id when the
- * uuid agrees -- so on a same-site restore the questions are already pointing at
- * the originals by the time this runs. Creating copies here would leave them
- * orphaned, pointed at by nothing.
+ * on it, and only created when there is no match. Either way it is **mapped**
+ * -- `set_mapping(prototype_repository::BACKUP_ITEM, $old, $new)` -- and that
+ * mapping is the whole of what the question side needs: it is what
+ * `restore_qtype_coderunner_plugin::after_restore_question()` reads to point
+ * each restored question at its prototype. So reuse and linking are the same
+ * fact recorded once, and creating copies here would leave the questions
+ * pointing at the copies while the originals kept their own.
  *
  * **Two connection points, because one cannot do the job.** The course point
  * reads the course's own library. The question point is needed as well: the
  * plan writes `course.xml` before the activities annotate the question bank
  * entries they use, so the course hook cannot know which questions are in the
  * backup, and a prototype that only a borrowed question needs has to come
- * through the question element. The question point must be *declared* whatever
- * the backup contains, because `restore_structure_step::launch_after_restore_methods()`
- * iterates the declared path elements: with no path here, `after_restore_question()`
- * -- the linking stage -- would silently never run.
+ * through the question element. The question point is *declared* whatever the
+ * backup contains, and must stay that way: `restore_structure_step` builds its
+ * list of processing objects from the declared path elements, so with no path
+ * here this plugin would not be among them and `after_execute_question()` --
+ * which brings a question-point prototype's support files across -- would
+ * silently never run.
  *
- * **Restored questions are linked in `after_restore_question()`, not earlier.**
- * The root task restores questions before the course task restores the course's
- * prototypes, so a question built on its own course's prototype has nothing to
- * resolve against at the moment it is written and arrives with a null prototype
- * id. By `after_restore_question()`, which the final task schedules last, every
- * prototype exists. See section 1.3 of the milestones document.
+ * **The questions are linked by the question type, not here.** A restored
+ * question is written with a null `prototypeid` and its reference recorded, and
+ * `restore_qtype_coderunner_plugin::after_restore_question()` resolves every
+ * one of them through the mappings this class writes. That stage is scheduled
+ * by the final task, so by then both attachment points have been restored; the
+ * root task restores questions before the course task restores the course's
+ * prototypes, which is why nothing can be resolved earlier. See section 1.3 of
+ * the milestones document, and design section 9 for the orderings.
  *
  * @copyright  2026, The University of Canterbury
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
@@ -109,7 +112,8 @@ class restore_local_coderunner_manager_plugin extends restore_local_plugin {
      * Prototypes carried by a question rather than by the course.
      *
      * Declared whether or not a backup holds any, because this is also what
-     * makes `after_restore_question()` run. See the class comment.
+     * puts the plugin among the step's processing objects and so what makes
+     * `after_execute_question()` run. See the class comment.
      *
      * @return restore_path_element[] the paths handled here.
      */
@@ -178,119 +182,6 @@ class restore_local_coderunner_manager_plugin extends restore_local_plugin {
             prototype_repository::FILEAREA,
             self::VERSION_ITEM
         );
-    }
-
-    /**
-     * Point this restore's questions at the prototypes that have since arrived.
-     *
-     * Scheduled by the final task, so every task has run and every prototype in
-     * the backup exists. What is left to fix is the questions that could not be
-     * resolved when they were written, because their prototype came later in
-     * the plan -- which is every question in a restored course built on that
-     * course's own prototypes.
-     *
-     * **Only this restore's own prototypes are candidates**, and that
-     * restriction is the safety property, not an optimisation. The question
-     * type's resolver searches the whole of a course's and the site's scope,
-     * which is right when a question is saved but wrong here: a cross-site
-     * restore whose prototype name collides with an unrelated site prototype
-     * -- `python3` being the likeliest collision of all -- would link every
-     * restored question to a prototype that has nothing to do with it, and
-     * grade them against someone else's template. Silently. Narrowing to what
-     * this restore brought makes the worst case a question that reports itself
-     * broken.
-     *
-     * The match within that set is still by name, because the name is what
-     * failed to resolve earlier and `coderunnertype` still holds it
-     * (decision 18); this is the same rule retried over a smaller set, not a
-     * second rule. **A prototype whose name had to be suffixed is therefore
-     * not linked**, because the name the question remembers is no longer the
-     * name the prototype carries. That is the price of not guessing, and it is
-     * confined to a restore that met a name clash.
-     *
-     * Only this restore's *questions* are touched too, found through the
-     * `question_created` mappings, rather than sweeping the site: a real site
-     * has hundreds of permanently broken question versions -- 405 on the
-     * development site -- and a restore has no business deciding anything
-     * about them.
-     *
-     * @return void
-     */
-    public function after_restore_question() {
-        global $DB;
-
-        $candidates = $this->prototypes_this_restore_brought();
-        if (!$candidates) {
-            return;
-        }
-
-        $pending = $DB->get_records_sql(
-            'SELECT o.id, o.questionid, o.coderunnertype
-               FROM {backup_ids_temp} bi
-               JOIN {question_coderunner_options} o ON o.questionid = bi.newitemid
-              WHERE bi.backupid = :restoreid
-                AND bi.itemname = :itemname
-                AND o.prototypetype = 0
-                AND o.prototypeid IS NULL',
-            ['restoreid' => $this->get_restoreid(), 'itemname' => 'question_created']
-        );
-
-        $linked = [];
-        foreach ($pending as $row) {
-            if (!isset($candidates[$row->coderunnertype])) {
-                // Nothing this restore brought is called that. A pre-6.0
-                // backup's own prototype *questions* become prototypes only
-                // when the installer next runs, which the question type's
-                // restorer has already queued; that sweep is the recovery
-                // path. Leaving the id null is what makes the question report
-                // itself broken in the meantime, rather than resolving to
-                // something that is not its own.
-                continue;
-            }
-            $DB->set_field(
-                question_cache::OPTIONS,
-                'prototypeid',
-                $candidates[$row->coderunnertype],
-                ['id' => $row->id]
-            );
-            $linked[] = (int) $row->questionid;
-        }
-
-        // The rows were written straight to the table, so nothing has told core
-        // these questions changed, and their cached resolution still says
-        // broken.
-        question_cache::uncache($linked);
-    }
-
-    /**
-     * The prototypes this restore created or reused, by name.
-     *
-     * Read from the mappings rather than kept in a property, because the
-     * instance that created them is the course connection point's and the
-     * instance asking is the question point's. `backup_ids_temp` is keyed by
-     * the restore id, which both share.
-     *
-     * @return array prototype name => local id.
-     */
-    protected function prototypes_this_restore_brought(): array {
-        global $DB;
-
-        $ids = $DB->get_fieldset_select(
-            'backup_ids_temp',
-            'newitemid',
-            'backupid = :restoreid AND itemname = :itemname',
-            ['restoreid' => $this->get_restoreid(), 'itemname' => prototype_repository::BACKUP_ITEM]
-        );
-        $ids = array_filter(array_map('intval', $ids));
-        if (!$ids) {
-            return [];
-        }
-
-        $byname = [];
-        foreach ($DB->get_records_list(prototype_repository::PROTOTYPES, 'id', $ids) as $prototype) {
-            $byname[$prototype->name] = (int) $prototype->id;
-        }
-        return $byname;
     }
 
     /**

@@ -151,13 +151,30 @@ class prototype_repository {
     /**
      * The one prototype a restore should reuse for a given uuid, if any.
      *
-     * A uuid is deliberately not unique on a site: a restore that cannot reuse
-     * the original creates a copy carrying the same identifier, and a site that
-     * has done that before holds several. So "find it by uuid" needs a
+     * A uuid is **not** unique on a site, because a copy keeps the identifier
+     * of whatever it was copied from -- so "find it by uuid" needs a
      * tie-break, and the one used here is scope, because scope is what decides
      * which prototype a question can see: the asking course's own first, then
      * the site's, then the oldest of whatever is left so that two restores of
      * the same backup make the same choice.
+     *
+     * **The restore is not what produces those copies**, though this comment
+     * said so until 28 November, and the claim misled a reader into believing
+     * within-site duplicates were routine. `restore_one_prototype()` adopts
+     * whenever this returns anything at all, wherever that copy lives, so it
+     * can only fail to reuse when there is nothing anywhere to reuse -- i.e.
+     * when it is creating the first copy. It cannot create a second. The
+     * duplicates this tie-break is for come from the manager's own **import**
+     * ({@see find_in_scope_by_uuid()}, which deliberately does not look
+     * outside the scope being imported into, so each course gets its own
+     * copy), and from a built-in's derived uuid, which is the same on every
+     * site by design.
+     *
+     * **So the last step is the loose one**, and it fires only where the sole
+     * copy is in some unrelated course -- not the target course, not site
+     * scope. Adopting there rather than proliferating copies is defensible,
+     * and is why it is left alone; but it is a choice, not a necessity, and
+     * worth knowing about before relying on it.
      *
      * @param string $uuid the uuid to match.
      * @param int $courseid the course the restore is going into.
