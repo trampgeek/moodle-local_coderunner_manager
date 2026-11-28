@@ -66,10 +66,17 @@ class install_prototypes extends \core\task\adhoc_task {
         if (PHPUNIT_TEST) {
             // Populating the tables here would bake prototypes into the base
             // dataset that every test starts from, so no test could exercise a
-            // first install and every test would inherit whatever the shipped
-            // file happened to contain. Tests drive prototype_installer
-            // directly instead. The question type guards its own prototype
-            // installation the same way, in update_question_types_internal().
+            // first install -- `prototype_installer_test` asserts on what the
+            // first `install_builtins()` creates and the second does not -- and
+            // every test would inherit whatever the shipped file happened to
+            // contain. Tests drive prototype_installer directly instead: the
+            // question type's own test base classes call `install_builtins()`
+            // in `setUp()`, because every test question is built on a prototype.
+            //
+            // The question type used to guard its prototype installation the
+            // same way, in `update_question_types_internal()`; that function and
+            // the prototype *questions* it installed are gone as of
+            // 28 November 2026.
             return;
         }
 
