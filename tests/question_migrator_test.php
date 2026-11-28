@@ -33,7 +33,6 @@ require_once($CFG->dirroot . '/question/type/coderunner/questiontype.php');
 require_once($CFG->dirroot . '/question/engine/tests/helpers.php');
 require_once($CFG->dirroot . '/question/type/coderunner/tests/helper.php');
 require_once($CFG->dirroot . '/question/type/coderunner/tests/test.php');
-require_once($CFG->dirroot . '/question/type/coderunner/db/upgradelib.php');
 
 /**
  * Tests the conversion rules for a question, which are the opposite of those

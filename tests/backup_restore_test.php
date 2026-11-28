@@ -40,8 +40,8 @@ require_once($CFG->dirroot . '/question/type/coderunner/questiontype.php');
  * a restore that produces the right rows and leaves every question broken has
  * failed, and the rows alone cannot say which happened. The assertions that
  * matter are therefore what a restored question resolves to, and whether the
- * support files it inherits are there -- a prototype restored without its
- * `__pystylechecker.py` fails every question under it.
+ * support files it inherits are there -- a prototype restored without the
+ * files its template imports fails every question under it.
  */
 #[\PHPUnit\Framework\Attributes\CoversClass(\backup_local_coderunner_manager_plugin::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(\restore_local_coderunner_manager_plugin::class)]
@@ -641,8 +641,8 @@ final class backup_restore_test extends \advanced_testcase {
 
         // The files travel too, which they did not until the annotation's
         // context was made to follow the row it is written from. A prototype
-        // whose __pystylechecker.py stayed behind imports and then fails every
-        // question under it.
+        // whose support files stayed behind still imports them and then fails
+        // every question under it.
         $this->assertArrayHasKey(
             'shared.py',
             $this->repo->version_files($created, (int) $created->currentversion->id),
