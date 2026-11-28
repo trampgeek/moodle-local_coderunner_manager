@@ -83,7 +83,13 @@ $string['importaction_refuse'] = 'Refused';
 $string['importaction_unchanged'] = 'Unchanged';
 $string['importaction_version'] = 'New version';
 $string['importconfirmbutton'] = 'Import';
-$string['importdone'] = 'Import finished: {$a->created} added, {$a->versioned} updated, {$a->unchanged} already up to date.';
+$string['importchoice_fresh'] = 'Import it as a separate question type, called "{$a}"';
+$string['importchoice_skip'] = 'Leave the copy here as it is';
+$string['importchoice_version'] = 'Import it as a new version of the copy here';
+$string['importchoice_versionbuiltin'] = 'Import it as a new version, keeping CodeRunner\'s own copy as "{$a}" so that later releases still reach it';
+$string['importchoicelegend'] = 'What should happen to {$a}?';
+$string['importdone'] = 'Import finished: {$a}.';
+$string['importdonenothing'] = 'Import finished. There was nothing to do.';
 $string['importfile'] = 'Prototype file';
 $string['importfile_help'] = 'A Moodle XML file written by the <em>Export selected</em> button on the prototype library page, here or on another site.
 
@@ -95,14 +101,20 @@ $string['importheaderhere'] = 'Here';
 $string['importnothere'] = 'Not on this site';
 $string['importignoringbuiltin'] = 'The file also names one built-in question type, which every CodeRunner site already has. It is left alone.';
 $string['importignoringbuiltins'] = 'The file also names {$a} built-in question types, which every CodeRunner site already has. They are left alone.';
+$string['importoutcome_created'] = '{$a} new';
+$string['importoutcome_fresh'] = '{$a} imported separately';
+$string['importoutcome_skipped'] = '{$a} left alone';
+$string['importoutcome_unchanged'] = '{$a} already up to date';
+$string['importoutcome_versioned'] = '{$a} updated';
 $string['importplanintro'] = 'Nothing has been changed yet. This is what importing the file would do:';
 $string['importpreviewbutton'] = 'Continue';
-$string['importproblem_builtins'] = 'That file holds only CodeRunner\'s built-in question types, which every CodeRunner site already has, so there is nothing to import here. The file is still useful for a site running CodeRunner 5 that lacks one of them -- import it there through Moodle\'s own question import.';
+$string['importproblem_builtins'] = 'That file names CodeRunner\'s built-in question types but defines none of them, so there is nothing here to import. That is how CodeRunner exported a built-in before this release; exporting the same selection again from the other site will carry them in full. The file is still useful for a site running CodeRunner 5 that lacks one of them -- import it there through Moodle\'s own question import.';
 $string['importproblem_nothing'] = 'That file contains no CodeRunner prototypes.';
 $string['importproblem_questions'] = 'That file contains questions rather than prototypes. Import it through Moodle\'s own question import, which will bring in any prototypes the questions need along with the questions themselves.';
 $string['importprototypes'] = 'Import prototypes';
 $string['importprototypes_intro'] = 'Adds the prototypes in an exported file to this library. A prototype already here is recognised by its identifier rather than its name, and the incoming content is added to it as a new version, so nothing is overwritten and the change can be undone from its history.';
 $string['importrefused'] = 'Nothing was imported. Resolve the problems above and try again -- importing part of a library would leave it in a state neither site has.';
+$string['importunchangedwhy'] = 'The file holds exactly what is here already, support files included.';
 $string['importversion'] = 'Version {$a}';
 $string['inheritsfromcourse'] = 'inherits from {$a->parent} in {$a->course}';
 $string['inheritsfromelsewhere'] = 'inherits from {$a}, in another course';
@@ -128,6 +140,14 @@ $string['parentreload'] = 'Reload with this parent';
 $string['prototypename'] = 'Name';
 $string['prototypename_help'] = 'The name authors see. It must be unique among the prototypes of this course and all site prototypes taken together, so that a course prototype can never shadow a site one.';
 $string['prototypesaved'] = 'Prototype {$a} saved.';
+$string['reinstallbuiltins'] = 'Reinstall built-in types';
+$string['reinstallbuiltins_help'] = 'Puts back any of CodeRunner\'s own question types that are missing from this site, and brings the rest up to what this release of CodeRunner ships.
+
+Nothing is overwritten and nothing is lost: a built-in that has been edited here was split when it was edited, so your own copy sits over CodeRunner\'s and is left alone, and any change to a built-in is saved as a new version in its history.
+
+Use it if a built-in question type has been deleted, or if a question reports that its question type is missing.';
+$string['reinstallbuiltinsconfirm'] = 'Reinstall CodeRunner\'s own question types? Any that are missing will be put back, and the rest brought up to what this release ships. Your own prototypes are not touched.';
+$string['reinstallbuiltinsdone'] = 'Built-in question types: {$a->created} put back, {$a->updated} updated, {$a->unchanged} already up to date.';
 $string['savenewversion'] = 'Save as new version';
 $string['sectionextras'] = 'Extras';
 $string['sectiongrading'] = 'Grading and penalties';

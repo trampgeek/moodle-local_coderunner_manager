@@ -65,6 +65,48 @@ final class prototype_installer_test extends \advanced_testcase {
     }
 
     /**
+     * A deleted built-in is put back, and only it.
+     *
+     * What the *Reinstall built-in types* action on the library page rests on.
+     * The author deleted the built-ins no question used and found there was no
+     * way to get them back: `queue_migration_if_needed()` asks whether the
+     * tables are *empty* or some question has no prototype id, and after
+     * deleting some built-ins neither is true, so not even a plugin upgrade
+     * queued the work. The installer itself was always able to do it; it had
+     * no caller an administrator could reach.
+     */
+    public function test_a_deleted_builtin_is_put_back(): void {
+        $installer = new prototype_installer();
+        $installed = $installer->install_builtins();
+        $repo = new prototype_repository();
+
+        $python3 = $repo->find_by_name_for_course('python3', SITEID);
+        $this->assertNotNull($python3);
+        $repo->delete($python3);
+        $this->assertNull($repo->find_by_name_for_course('python3', SITEID));
+
+        $again = $installer->install_builtins();
+
+        $this->assertSame(1, $again['created'], 'Exactly the one that had gone should come back.');
+        $this->assertSame($installed['created'] - 1, $again['unchanged'], 'The others must be left alone.');
+        $this->assertSame(0, $again['updated']);
+
+        $restored = $repo->find_by_name_for_course('python3', SITEID);
+        $this->assertNotNull($restored);
+        $this->assertTrue($restored->builtin);
+        $this->assertSame(
+            prototype_installer::builtin_uuid('python3'),
+            $restored->uuid,
+            'Its identity is derived from its name, so it comes back the same type it was.'
+        );
+        $this->assertNotSame(
+            '',
+            $restored->currentversion->summary,
+            'The summary comes from the language strings, so a restore brings it back too.'
+        );
+    }
+
+    /**
      * Built-ins become site prototypes marked built-in, each with a first
      * version and documentation taken from the question text.
      */

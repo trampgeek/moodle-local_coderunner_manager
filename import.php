@@ -39,6 +39,12 @@ $courseid = optional_param('courseid', 0, PARAM_INT);
 // as it is now.
 $draftid = optional_param('draftid', 0, PARAM_INT);
 $confirm = optional_param('confirm', 0, PARAM_BOOL);
+// The author's answer to each collision the preview reported, keyed by the
+// uuid the file gave the prototype -- hex and dashes, which is what
+// `optional_param_array()` accepts as a key. The values are checked against
+// the three answers the import knows, so one that names none of them falls
+// back to a new version rather than being acted on.
+$choices = optional_param_array('choice', [], PARAM_ALPHA);
 
 $courseid = $courseid ?: SITEID;
 
@@ -108,7 +114,7 @@ if ($confirm && $draftid) {
         );
     }
 
-    $done = prototype_import::apply($xml, $courseid);
+    $done = prototype_import::apply($xml, $courseid, $choices);
     $summary = import_plan::outcome($done);
     redirect(
         $listurl,

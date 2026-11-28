@@ -41,6 +41,14 @@ use qtype_coderunner\v6\prototype_import;
  *
  * The rows keep the file's order, which is parents before children, so a
  * library reads as its author assembled it.
+ *
+ * **A collision is a question, not an announcement.** Where the file holds a
+ * prototype this library already has under a different content, the row carries
+ * the three answers as radio buttons -- leave it, add a version, import it as a
+ * separate question type -- and the page is a form rather than a confirmation
+ * button, because the answers have to travel with the confirmation. The
+ * defaults are *add a version*, which is what a newer release of a library
+ * means and what this page did before it asked.
  */
 class import_plan {
     /**
@@ -99,16 +107,27 @@ class import_plan {
             return $out . $OUTPUT->single_button($listurl, get_string('back'), 'get');
         }
 
-        $confirmurl = new \moodle_url($url, [
-            'draftid' => $draftid,
-            'confirm' => 1,
-            'sesskey' => sesskey(),
-        ]);
+        // A form of our own rather than two `single_button()`s, because the
+        // answers to any collisions are inside it and have to be posted with
+        // the confirmation. Cancel is a link styled as a button for the same
+        // reason: `single_button()` renders a form, and a form inside a form
+        // is not a thing a browser will send.
+        $hidden = '';
+        foreach (['draftid' => $draftid, 'confirm' => 1, 'sesskey' => sesskey()] as $name => $value) {
+            $hidden .= \html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
+        }
 
-        return $out . \html_writer::div(
-            $OUTPUT->single_button($confirmurl, get_string('importconfirmbutton', 'local_coderunner_manager'))
-                . $OUTPUT->single_button($listurl, get_string('cancel'), 'get'),
-            'd-flex gap-2'
+        return \html_writer::tag(
+            'form',
+            $hidden . $out . \html_writer::div(
+                \html_writer::tag(
+                    'button',
+                    get_string('importconfirmbutton', 'local_coderunner_manager'),
+                    ['type' => 'submit', 'class' => 'btn btn-primary']
+                ) . \html_writer::link($listurl, get_string('cancel'), ['class' => 'btn btn-secondary']),
+                'd-flex gap-2'
+            ),
+            ['method' => 'post', 'action' => $url->out(false)]
         );
     }
 
@@ -137,7 +156,7 @@ class import_plan {
                     ])
                     : get_string('importversion', 'local_coderunner_manager', $entry['localversion']),
                 get_string('importversion', 'local_coderunner_manager', $entry['fileversion']),
-                self::action_cell($entry['action']),
+                self::action_cell($entry),
             ];
         }
 
@@ -145,16 +164,24 @@ class import_plan {
     }
 
     /**
-     * What will become of one prototype, as a badge.
+     * What will become of one prototype: a badge, and a choice where there is
+     * one to make.
      *
-     * Coloured, because the three outcomes are not equally interesting: an
-     * author scanning a release wants to see at a glance which of their own
+     * The badge is coloured, because the outcomes are not equally interesting:
+     * an author scanning a release wants to see at a glance which of their own
      * prototypes are about to change.
      *
-     * @param string $action one of prototype_import's action constants.
+     * **Only a collision asks anything.** A prototype that is not here has to
+     * be created, and one the file matches exactly has nothing to import, so
+     * for those the badge is the whole story -- though an *unchanged* row says
+     * why, since "nothing happened" is the outcome an author is most likely to
+     * read as a fault.
+     *
+     * @param array $entry one plan entry.
      * @return string the rendered cell.
      */
-    private static function action_cell(string $action): string {
+    private static function action_cell(array $entry): string {
+        $action = $entry['action'];
         $classes = [
             prototype_import::CREATE => 'bg-success',
             prototype_import::VERSION => 'bg-primary',
@@ -162,11 +189,85 @@ class import_plan {
             prototype_import::REFUSE => 'bg-danger',
         ];
 
-        return \html_writer::tag(
+        $cell = \html_writer::tag(
             'span',
             get_string('importaction_' . $action, 'local_coderunner_manager'),
             ['class' => 'badge ' . ($classes[$action] ?? 'bg-secondary')]
         );
+
+        if ($action === prototype_import::UNCHANGED) {
+            return $cell . \html_writer::div(
+                get_string('importunchangedwhy', 'local_coderunner_manager'),
+                'small text-muted'
+            );
+        }
+
+        if ($action !== prototype_import::VERSION) {
+            return $cell;
+        }
+
+        return $cell . self::choices($entry);
+    }
+
+    /**
+     * The three answers to one collision, as a radio group.
+     *
+     * Keyed by the file's uuid rather than by the row's position, because the
+     * plan is rebuilt when the import is applied: a row number would be a
+     * promise about an ordering that nothing keeps.
+     *
+     * A built-in differs in one respect only, and it is worth saying on screen
+     * rather than leaving it to be discovered: a new version of a built-in
+     * splits it first, so CodeRunner's own copy stays on the site under a
+     * ` (stock) ` name and goes on being updated by each release, with the
+     * imported content sitting over it.
+     *
+     * @param array $entry one plan entry, which must be a collision.
+     * @return string the rendered radio group.
+     */
+    private static function choices(array $entry): string {
+        $name = 'choice[' . $entry['uuid'] . ']';
+        $labels = [
+            prototype_import::CHOICE_VERSION => $entry['builtin']
+                ? get_string(
+                    'importchoice_versionbuiltin',
+                    'local_coderunner_manager',
+                    get_string('stockname', 'local_coderunner_manager', $entry['name'])
+                )
+                : get_string('importchoice_version', 'local_coderunner_manager'),
+            prototype_import::CHOICE_FRESH => get_string(
+                'importchoice_fresh',
+                'local_coderunner_manager',
+                $entry['freshname']
+            ),
+            prototype_import::CHOICE_SKIP => get_string('importchoice_skip', 'local_coderunner_manager'),
+        ];
+
+        $out = '';
+        foreach ($labels as $value => $label) {
+            $id = 'choice_' . $value . '_' . $entry['uuid'];
+            $attributes = [
+                'type' => 'radio',
+                'name' => $name,
+                'value' => $value,
+                'id' => $id,
+                'class' => 'form-check-input',
+            ];
+            if ($value === prototype_import::CHOICE_VERSION) {
+                $attributes['checked'] = 'checked';
+            }
+            $out .= \html_writer::div(
+                \html_writer::empty_tag('input', $attributes)
+                    . \html_writer::tag('label', $label, ['for' => $id, 'class' => 'form-check-label ms-1']),
+                'form-check'
+            );
+        }
+
+        return \html_writer::tag('fieldset', \html_writer::tag(
+            'legend',
+            get_string('importchoicelegend', 'local_coderunner_manager', s($entry['name'])),
+            ['class' => 'visually-hidden']
+        ) . $out, ['class' => 'mt-1']);
     }
 
     /**
@@ -190,12 +291,21 @@ class import_plan {
             ];
         }
 
+        // Only the clauses that happened, so that a run which added two
+        // prototypes says so rather than burying it among three zeroes. In
+        // the order of how much an author needs to know about it.
+        $clauses = [];
+        foreach (['created', 'versioned', 'fresh', 'skipped', 'unchanged'] as $kind) {
+            $count = count($done[$kind] ?? []);
+            if ($count > 0) {
+                $clauses[] = get_string('importoutcome_' . $kind, 'local_coderunner_manager', $count);
+            }
+        }
+
         return [
-            'message' => get_string('importdone', 'local_coderunner_manager', (object) [
-                'created' => count($done['created']),
-                'versioned' => count($done['versioned']),
-                'unchanged' => count($done['unchanged']),
-            ]),
+            'message' => $clauses
+                ? get_string('importdone', 'local_coderunner_manager', implode(', ', $clauses))
+                : get_string('importdonenothing', 'local_coderunner_manager'),
             'refused' => false,
         ];
     }

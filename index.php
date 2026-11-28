@@ -117,8 +117,17 @@ echo html_writer::div(
     ) . html_writer::link(
         new moodle_url('/local/coderunner_manager/import.php', $courseid ? ['courseid' => $courseid] : []),
         get_string('importprototypes', 'local_coderunner_manager'),
-        ['class' => 'btn btn-secondary']
-    ),
+        ['class' => 'btn btn-secondary me-1']
+    // Only where the built-ins live, and only for someone who may change
+    // them. It is the way back for a site that has lost one, so it belongs
+    // where an administrator would look for it: beside the library it mends.
+    ) . ((!$courseid || $courseid == SITEID) && is_siteadmin()
+        ? html_writer::link(
+            new moodle_url('/local/coderunner_manager/reinstall.php'),
+            get_string('reinstallbuiltins', 'local_coderunner_manager'),
+            ['class' => 'btn btn-secondary']
+        ) . $OUTPUT->help_icon('reinstallbuiltins', 'local_coderunner_manager')
+        : ''),
     'mb-3'
 );
 
