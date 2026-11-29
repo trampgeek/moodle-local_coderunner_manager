@@ -25,6 +25,7 @@
 namespace local_coderunner_manager;
 
 use core_question\local\bank\question_version_status;
+use qtype_coderunner\v6\chain_transport;
 use qtype_coderunner\v6\field_kind;
 use qtype_coderunner\v6\field_registry;
 use qtype_coderunner\v6\legacy_converter;
@@ -65,8 +66,12 @@ class prototype_installer {
      * find the customised one and overwrite it.
      *
      * The uuid is computed rather than stored, so `db/builtin_PROTOTYPES.xml`
-     * needs no new element — it is still read by the CodeRunner 5 question
-     * importer, and a foreign element in a Moodle XML export invites trouble.
+     * never had to carry one. Since that file became a prototype export it
+     * does carry `<uuid>` elements, inside each `<prototypechain>`, and they
+     * are **informational**: the derivation still decides, so a hand-edit of
+     * one changes nothing. Keeping one source for the fact is the point --
+     * two would let an edited file fork a site's built-ins silently.
+     *
      * Being a pure function of the name, it is also the same on every
      * CodeRunner site, which lets a cross-site restore recognise a built-in
      * with no mapping at all.
@@ -276,7 +281,8 @@ class prototype_installer {
         $this->reset_counts();
         $root = $this->repo->site_defaults() ?? $this->ensure_site_defaults();
 
-        foreach ($this->read_builtin_definitions() as $name => $columns) {
+        foreach ($this->read_builtin_definitions() as $name => $definition) {
+            $columns = $definition['columns'];
             $this->upsert(
                 $name,
                 SITEID,
@@ -287,7 +293,12 @@ class prototype_installer {
                 [],
                 self::builtin_uuid($name),
                 legacy_converter::documentation_format($columns),
-                self::builtin_summary($name)
+                self::builtin_summary($name),
+                false,
+                // The file is the authority on a built-in's support files, so
+                // an array is passed even when it is empty: that is how a
+                // release that *removes* a file removes it here.
+                $definition['files']
             );
         }
         return $this->counts;
@@ -472,6 +483,13 @@ class prototype_installer {
      *      summary is theirs, and a later run of the installer must not
      *      overwrite it.
      * @param bool $createonly leave an existing prototype entirely alone.
+     * @param array|null $carriedfiles support files carried as `<file>`
+     *      elements instead of as stored files, which is the shape
+     *      `db/builtin_PROTOTYPES.xml` holds them in. **Null and the empty
+     *      array mean different things**: null is a caller with no opinion,
+     *      which leaves `$files` and the previous version's files to settle
+     *      it, while an array -- empty or not -- is the complete set, so a
+     *      release that drops a built-in's file drops it here too.
      */
     protected function upsert(
         string $name,
@@ -484,7 +502,8 @@ class prototype_installer {
         string $uuid = '',
         int $documentationformat = FORMAT_HTML,
         string $summary = '',
-        bool $createonly = false
+        bool $createonly = false,
+        ?array $carriedfiles = null
     ): void {
         $overrides = $this->prune_redundant($overrides, $parentid);
         // A built-in is looked up by its uuid, which survives the rename that
@@ -513,7 +532,7 @@ class prototype_installer {
                 $this->counts['reasons'][$name] = 'name already in use';
                 return;
             }
-            $this->repo->create(
+            $created = $this->repo->create(
                 $name,
                 $courseid,
                 $overrides,
@@ -526,6 +545,9 @@ class prototype_installer {
                 $files,
                 $documentationformat
             );
+            if ($carriedfiles) {
+                chain_transport::write_files($created, $carriedfiles, $this->repo);
+            }
             $this->counts['created']++;
             return;
         }
@@ -544,22 +566,30 @@ class prototype_installer {
             ? $existing->currentversion->summary
             : $summary;
 
-        if ($this->unchanged($existing, $overrides, $documentation, $files)
+        if ($this->unchanged($existing, $overrides, $documentation, $files, $carriedfiles)
                 && $keptsummary === $existing->currentversion->summary) {
             $this->counts['unchanged']++;
             return;
         }
 
-        $this->repo->save_new_version(
+        $saved = $this->repo->save_new_version(
             $existing,
             $overrides,
             $existing->parentid(),
             $keptsummary,
             $documentation,
             get_string('installerupdated', 'local_coderunner_manager'),
-            $files ?: null,
+            // A caller that carries its own files is the authority on them, so
+            // the new version starts with none and they are written into it
+            // below. Passing null instead would carry the previous version's
+            // files forward, leaving one that this release deleted in place
+            // for ever.
+            $carriedfiles !== null ? [] : ($files ?: null),
             $documentationformat
         );
+        if ($carriedfiles) {
+            chain_transport::write_files($saved, $carriedfiles, $this->repo);
+        }
         $this->counts['updated']++;
     }
 
@@ -571,13 +601,16 @@ class prototype_installer {
      * @param override_set $overrides the values this run would store.
      * @param string $documentation the documentation this run would store.
      * @param \stored_file[] $files the support files this run would store.
+     * @param array|null $carriedfiles the same, as `<file>` elements, where
+     *      that is how the caller has them; it then settles the comparison.
      * @return bool true if nothing would change.
      */
     protected function unchanged(
         prototype $prototype,
         override_set $overrides,
         string $documentation,
-        array $files = []
+        array $files = [],
+        ?array $carriedfiles = null
     ): bool {
         $current = $prototype->currentversion;
         if ($current === null) {
@@ -589,6 +622,13 @@ class prototype_installer {
         ksort($after);
         if ($before !== $after || $current->documentation !== $documentation) {
             return false;
+        }
+        if ($carriedfiles !== null) {
+            // Carried as `<file>` elements rather than as stored files, which
+            // is the shipped file's shape and an imported prototype's. The
+            // question type owns that comparison, and all three callers of it
+            // have to answer the same question the same way.
+            return chain_transport::files_match($carriedfiles, $prototype, $current->id, $this->repo);
         }
         return $this->same_files($this->repo->version_files($prototype, $current->id), $files);
     }
@@ -704,7 +744,27 @@ class prototype_installer {
      * element whose option fields are plain child elements. It is parsed here
      * rather than imported, because these become prototypes and not questions.
      *
-     * @return array prototype name => column name => value.
+     * **Unknown elements are ignored rather than refused**, which is what lets
+     * the file's format move on without this method: the author rewrote it as
+     * a *prototype export* on 29 November, adding `<prototypeuuid>`,
+     * `<prototypechain>` and empty `<prototypeid>`/`<overrides>` elements, and
+     * the installed result was identical field for field. They arrive in
+     * `columns` and `legacy_converter::prototype_overrides()` pulls only the
+     * fields the registry knows, so they fall away there. The uuid in
+     * particular is informational: a built-in's is derived from its name
+     * (decision 23), so an edit of the file's `<uuid>` changes nothing.
+     *
+     * **The support files come back too**, from inside `<testcases>`, which is
+     * where both a prototype export and a CodeRunner 5 question export put
+     * them. They were skipped along with the rest of that element until the
+     * author asked what would happen when a built-in first needed one: the
+     * answer was that it would be dropped in silence, with everything else
+     * looking right, so they are read here instead of being left as a trap for
+     * whoever added the first one.
+     *
+     * @return array prototype name => ['columns' => column => value,
+     *      'files' => the `<file>` elements, in the shape
+     *      {@see \qtype_coderunner\v6\chain_transport::write_files()} reads].
      * @throws \moodle_exception if the file is missing or will not parse.
      */
     protected function read_builtin_definitions(): array {
@@ -737,10 +797,42 @@ class prototype_installer {
             }
             $name = $columns['coderunnertype'] ?? '';
             if ($name !== '') {
-                $definitions[$name] = $columns;
+                $definitions[$name] = ['columns' => $columns, 'files' => self::support_files($question)];
             }
         }
         return $definitions;
+    }
+
+    /**
+     * One prototype's support files, as the file carries them.
+     *
+     * They live inside `<testcases>`, which is where CodeRunner 5 read a
+     * question's files from and where {@see
+     * \qtype_coderunner\v6\prototype_export} therefore writes a prototype's.
+     * Returned in the shape the question type's own carried-file pair reads --
+     * `chain_transport::write_files()` and `files_match()` -- so that a
+     * built-in's files travel through exactly the code an imported
+     * prototype's do, rather than through a second implementation of base64
+     * and file areas. `simplexml` is converted to that shape here, since this
+     * is the one parser in the plugins that is not Moodle's `xmlize`.
+     *
+     * @param \SimpleXMLElement $question the question element.
+     * @return array the `<file>` elements.
+     */
+    protected static function support_files(\SimpleXMLElement $question): array {
+        $files = [];
+        foreach ($question->testcases->file ?? [] as $file) {
+            $name = (string) $file['name'];
+            if ($name === '') {
+                continue;
+            }
+            $files[] = [
+                '@' => ['name' => $name, 'path' => (string) $file['path'] ?: '/'],
+                '#' => (string) $file,
+            ];
+        }
+
+        return $files;
     }
 
     /**

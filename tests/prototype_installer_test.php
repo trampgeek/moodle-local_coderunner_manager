@@ -30,6 +30,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/question/type/coderunner/questiontype.php');
+require_once($CFG->dirroot . '/question/format/xml/format.php');
 
 /**
  * Tests that the installer is idempotent, carries over only what CodeRunner 5
@@ -108,6 +109,125 @@ final class prototype_installer_test extends \advanced_testcase {
         // make a "python3 (stock) (stock)" and a change reaching nothing.
         $this->expectException(\coding_exception::class);
         $repo->split_builtin($stock);
+    }
+
+    /**
+     * A built-in's support file is installed, updated and removed with it.
+     *
+     * The shipped file carries support files inside `<testcases>`, where both
+     * a prototype export and a CodeRunner 5 question export put them. The
+     * reader skipped that element, so a built-in that needed a support file
+     * would have had it dropped in silence -- a trap for whoever shipped the
+     * first one, since nothing else would look wrong. No built-in has one
+     * today, which is why this test fabricates the definitions rather than
+     * reading `db/builtin_PROTOTYPES.xml`: the behaviour has to be right
+     * before the first file arrives, not after.
+     *
+     * All four states in one test, because they are one mechanism: installed,
+     * unchanged on a second run, replaced when the release changes it, and
+     * **gone when the release drops it** -- that last is why the installer
+     * passes an empty array rather than null, since null would carry the
+     * previous version's files forward for ever.
+     */
+    public function test_a_builtins_support_file_is_installed_updated_and_removed(): void {
+        $installer = new fake_builtin_installer();
+        $repo = new prototype_repository();
+        $installer->definitions = [
+            'filebearing_builtin' => [
+                'columns' => [
+                    'coderunnertype' => 'filebearing_builtin',
+                    'template' => 'print("hello")',
+                    'language' => 'python3',
+                    'questiontext' => 'A built-in with a support file.',
+                ],
+                'files' => [self::carried_file('support.py', "VERSION = 1\n")],
+            ],
+        ];
+
+        $this->assertSame(1, $installer->install_builtins()['created']);
+        $prototype = $repo->find_by_name_for_course('filebearing_builtin', SITEID);
+        $this->assertNotNull($prototype);
+        $files = $repo->version_files($prototype, $prototype->currentversion->id);
+        $this->assertSame(['support.py'], array_keys($files));
+        $this->assertSame("VERSION = 1\n", $files['support.py']->get_content());
+
+        // Idempotent: the same shipped file must not add a version on every
+        // upgrade, which is what a comparison blind to the files would do.
+        $this->assertSame(
+            ['created' => 0, 'updated' => 0, 'unchanged' => 1],
+            array_intersect_key($installer->install_builtins(), array_flip(['created', 'updated', 'unchanged']))
+        );
+        $this->assertCount(1, $repo->history($prototype->id));
+
+        // A release that changes only the support file is still a release.
+        $installer->definitions['filebearing_builtin']['files'] = [
+            self::carried_file('support.py', "VERSION = 2\n"),
+        ];
+        $this->assertSame(1, $installer->install_builtins()['updated']);
+        $prototype = $repo->find_by_name_for_course('filebearing_builtin', SITEID);
+        $files = $repo->version_files($prototype, $prototype->currentversion->id);
+        $this->assertSame("VERSION = 2\n", $files['support.py']->get_content());
+        $this->assertCount(2, $repo->history($prototype->id));
+
+        // And a release that drops it drops it, rather than leaving it behind
+        // because the new version inherited the old version's files.
+        $installer->definitions['filebearing_builtin']['files'] = [];
+        $this->assertSame(1, $installer->install_builtins()['updated']);
+        $prototype = $repo->find_by_name_for_course('filebearing_builtin', SITEID);
+        $this->assertSame([], array_keys($repo->version_files($prototype, $prototype->currentversion->id)));
+    }
+
+    /**
+     * One `<file>` element, in the shape the reader hands on.
+     *
+     * @param string $name the filename.
+     * @param string $content its content.
+     * @return array the element.
+     */
+    private static function carried_file(string $name, string $content): array {
+        return ['@' => ['name' => $name, 'path' => '/'], '#' => base64_encode($content)];
+    }
+
+    /**
+     * The reader finds the files where the emitter puts them.
+     *
+     * The two halves tested against each other rather than against a
+     * hand-written fixture: a shipped file is now a prototype export, so what
+     * matters is that `prototype_export` and this reader agree about where a
+     * support file lives -- inside `<testcases>`, which is where CodeRunner 5
+     * reads a question's files from.
+     */
+    public function test_the_reader_finds_a_support_file_the_exporter_wrote(): void {
+        $repo = new prototype_repository();
+        $prototype = $repo->create(
+            'exported_with_a_file',
+            SITEID,
+            new \qtype_coderunner\v6\override_set(['template' => 'T'], 'exported_with_a_file')
+        );
+        get_file_storage()->create_file_from_string([
+            'contextid' => $repo->file_contextid($prototype),
+            'component' => prototype_repository::COMPONENT,
+            'filearea' => prototype_repository::FILEAREA,
+            'itemid' => $prototype->currentversion->id,
+            'filepath' => '/',
+            'filename' => 'helper.py',
+        ], "def helper():\n    return 42\n");
+
+        $xml = \qtype_coderunner\v6\prototype_export::file(
+            $repo->find_by_name_for_course('exported_with_a_file', SITEID),
+            $repo
+        );
+        $parsed = simplexml_load_string($xml);
+        $files = fake_builtin_installer::files_from($parsed->question[0]);
+
+        $this->assertCount(1, $files, 'The exporter wrote a file and the reader must find it.');
+        $this->assertSame('helper.py', $files[0]['@']['name']);
+        $this->assertSame('/', $files[0]['@']['path']);
+        $this->assertSame(
+            "def helper():\n    return 42\n",
+            base64_decode($files[0]['#']),
+            'And decode to what was stored, since that is what gets written back.'
+        );
     }
 
     /**
@@ -623,5 +743,38 @@ final class prototype_installer_test extends \advanced_testcase {
             'typename' => $coderunnertype,
             'template' => '{{ STUDENT_ANSWER }}',
         ]);
+    }
+}
+
+/**
+ * An installer whose shipped definitions are supplied by the test.
+ *
+ * `read_builtin_definitions()` is the one thing that has to be stood in for:
+ * no built-in ships a support file yet, so the behaviour when one does cannot
+ * be reached through `db/builtin_PROTOTYPES.xml` as it stands. Everything
+ * below the reader -- the comparison, the version, the file area -- is the
+ * real code.
+ */
+class fake_builtin_installer extends prototype_installer {
+    /** @var array what the shipped file is pretending to hold. */
+    public array $definitions = [];
+
+    /**
+     * The definitions the test supplied.
+     *
+     * @return array as {@see prototype_installer::read_builtin_definitions()}.
+     */
+    protected function read_builtin_definitions(): array {
+        return $this->definitions;
+    }
+
+    /**
+     * The file-reading half, which is protected on the real installer.
+     *
+     * @param \SimpleXMLElement $question a question element.
+     * @return array the `<file>` elements.
+     */
+    public static function files_from(\SimpleXMLElement $question): array {
+        return self::support_files($question);
     }
 }
