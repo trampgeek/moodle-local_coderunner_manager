@@ -142,7 +142,11 @@ final class question_cache_test extends \advanced_testcase {
     }
 
     /**
-     * Restoring an earlier version reaches the questions.
+     * Bringing an earlier version back reaches the questions.
+     *
+     * The editor does this in two steps -- read the old version, save it as a
+     * new one -- so the two steps are what is exercised here. The purge is
+     * `save_new_version()`'s, which is the only half that writes.
      */
     public function test_restoring_a_version_reaches_the_questions(): void {
         $prototype = $this->repo->create('restored', $this->courseid, new override_set(['template' => 'ONE'], 'restored'));
@@ -151,7 +155,15 @@ final class question_cache_test extends \advanced_testcase {
 
         $this->assertSame('TWO', $this->cached_template($questionid));
 
-        $this->repo->restore_version($prototype, 1);
+        $first = $this->repo->version_for_editing($prototype, 1);
+        $this->repo->save_new_version(
+            $prototype,
+            $first->overrides,
+            $first->parentid,
+            $first->summary,
+            $first->documentation,
+            'back to version 1'
+        );
 
         $this->assertSame('ONE', $this->cached_template($questionid), 'The restore never reached the questions.');
     }

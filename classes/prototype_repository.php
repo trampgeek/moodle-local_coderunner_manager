@@ -380,13 +380,6 @@ class prototype_repository {
     }
 
     /**
-     * A free name for the stock copy of a built-in.
-     *
-     * @param string $name the built-in's name.
-     * @param int $courseid the scope.
-     * @return string a name no prototype in that scope is using.
-     */
-    /**
      * A built-in of this canonical name, whatever uuid it happens to carry.
      *
      * The installer identifies a built-in by a uuid derived from its name
@@ -440,6 +433,13 @@ class prototype_repository {
         $DB->set_field(self::PROTOTYPES, 'uuid', $uuid, ['id' => $prototype->id]);
     }
 
+    /**
+     * A free name for the stock copy of a built-in.
+     *
+     * @param string $name the built-in's name.
+     * @param int $courseid the scope.
+     * @return string a name no prototype in that scope is using.
+     */
     protected function stock_name(string $name, int $courseid): string {
         return $this->free_name(get_string('stockname', 'local_coderunner_manager', $name), $courseid);
     }
@@ -769,35 +769,166 @@ class prototype_repository {
     }
 
     /**
-     * Bring an earlier version's content back as a new version.
+     * One of a prototype's versions, by its number, for an editor to open.
      *
-     * Nothing is deleted and nothing is rewound. Restoring writes a *new*
-     * version holding the old content, so the history stays complete and the
-     * restore is itself a visible entry in it — which matters when the thing
-     * being undone was someone else's change, or when the restore turns out to
-     * be the mistake.
+     * **Bringing an earlier version back is an edit, not an action of its
+     * own**, which is Moodle's own model for question versions: the history
+     * offers *Edit* on a past version, opening it in the editor writes
+     * nothing, and saving appends a new version holding that old content.
+     * CodeRunner's prototype editor follows it, so there is no longer a
+     * `restore_version()` that writes: this method reads, and the ordinary
+     * save path does the writing when the author asks for it.
      *
-     * @param prototype $prototype the prototype to restore into.
-     * @param int $version the version number whose content to bring back.
-     * @return prototype the prototype, now at a new current version.
+     * That ordering is what makes the history honest. The old behaviour saved
+     * the moment the link was followed and then left the author in front of a
+     * *Save as new version* button, so an author who pressed it -- the natural
+     * thing to do, since the page looks like an unsaved form -- got a second
+     * version with nothing in it. Reported by the author on 30 November, and
+     * reproduced exactly.
+     *
+     * @param prototype $prototype the prototype whose history to look in.
+     * @param int $version the version number wanted.
+     * @return prototype_version that version.
      * @throws \moodle_exception if there is no such version.
      */
-    public function restore_version(prototype $prototype, int $version): prototype {
+    public function version_for_editing(prototype $prototype, int $version): prototype_version {
         $history = $this->history($prototype->id);
         if (!isset($history[$version])) {
             throw new \moodle_exception('nosuchversion', 'local_coderunner_manager', '', $version);
         }
-        $old = $history[$version];
 
-        return $this->save_new_version(
-            $prototype,
-            $old->overrides,
-            $old->parentid,
-            $old->summary,
-            $old->documentation,
-            get_string('restoredfromversion', 'local_coderunner_manager', $version),
-            $this->version_files($prototype, $old->id) ?: null
+        return $history[$version];
+    }
+
+    /**
+     * A version's support files, as filename to content hash.
+     *
+     * The one definition of *are these the same files*, used by both
+     * comparisons below. Keyed by filename because that is the identity the
+     * rest of the repository uses: `version_files()` keys by it and
+     * `support_files_for()` merges a chain by it.
+     *
+     * @param prototype $prototype the prototype whose area it is.
+     * @param int $versionid the version.
+     * @return array filename => content hash, sorted by name.
+     */
+    public function version_file_hashes(prototype $prototype, int $versionid): array {
+        $hashes = [];
+        foreach ($this->version_files($prototype, $versionid) as $name => $file) {
+            $hashes[$name] = $file->get_contenthash();
+        }
+        ksort($hashes);
+
+        return $hashes;
+    }
+
+    /**
+     * The same, for stored files from anywhere else -- a draft area, say.
+     *
+     * @param \stored_file[] $files the files.
+     * @return array filename => content hash, sorted by name.
+     */
+    public static function file_hashes(array $files): array {
+        $hashes = [];
+        foreach ($files as $file) {
+            if (!$file->is_directory()) {
+                $hashes[$file->get_filename()] = $file->get_contenthash();
+            }
+        }
+        ksort($hashes);
+
+        return $hashes;
+    }
+
+    /**
+     * Everything that differs between two of a prototype's versions.
+     *
+     * {@see prototype_version::changes_from()} plus the support files, which a
+     * version cannot see for itself. **This is the method that defines what
+     * the history means by a change**, and therefore what *No fields changed*
+     * means: anything this returns nothing for is a version that records
+     * nothing, which {@see differences_from_current()} is there to stop being
+     * created at all.
+     *
+     * @param prototype $prototype the prototype both versions belong to.
+     * @param prototype_version|null $previous the earlier version.
+     * @param prototype_version $version the later one.
+     * @return array keyed by field name, 'parentid' or 'supportfiles'.
+     */
+    public function differences_between(
+        prototype $prototype,
+        ?prototype_version $previous,
+        prototype_version $version
+    ): array {
+        $differences = $version->changes_from($previous);
+        if ($previous === null) {
+            return $differences;
+        }
+
+        if ($this->version_file_hashes($prototype, $version->id)
+                !== $this->version_file_hashes($prototype, $previous->id)) {
+            $differences['supportfiles'] = ['change' => 'changed'];
+        }
+
+        return $differences;
+    }
+
+    /**
+     * What saving this content would change, against the version it follows.
+     *
+     * Empty means there is nothing to record, and the caller should not write
+     * a version: a version that changes nothing is an entry in the history
+     * that says *No fields changed*, which is what the author asked never to
+     * see. The editor, the draft save and the publish all ask this first.
+     *
+     * **A rename is not in here**, deliberately: a prototype's name lives on
+     * the prototype and not on its versions, so renaming is not a change to
+     * the content and must not be blocked by this returning empty. The editor
+     * renames first and then asks.
+     *
+     * It compares against the **current** version rather than against
+     * whatever the editor was showing, because that is the version the new one
+     * would follow in the history, and the history is what the guarantee is
+     * about.
+     *
+     * @param prototype $prototype the prototype being saved.
+     * @param override_set $overrides the fields the save would store.
+     * @param int|null $parentid the parent it would have.
+     * @param string $summary the summary it would have.
+     * @param string $documentation the documentation it would have.
+     * @param \stored_file[] $files the support files it would have.
+     * @return array as {@see differences_between()}; empty if nothing differs.
+     */
+    public function differences_from_current(
+        prototype $prototype,
+        override_set $overrides,
+        ?int $parentid,
+        string $summary,
+        string $documentation,
+        array $files
+    ): array {
+        $current = $prototype->currentversion;
+        if ($current === null) {
+            // Nothing to follow, so everything about it is new.
+            return ['parentid' => ['change' => 'added']];
+        }
+
+        $candidate = new prototype_version(
+            id: $current->id,
+            prototypeid: $prototype->id,
+            version: $current->version,
+            parentid: $parentid,
+            overrides: $overrides,
+            summary: $summary,
+            documentation: $documentation,
         );
+        $differences = $candidate->changes_from($current);
+
+        if (self::file_hashes($files) !== $this->version_file_hashes($prototype, $current->id)) {
+            $differences['supportfiles'] = ['change' => 'changed'];
+        }
+
+        return $differences;
     }
 
     /**

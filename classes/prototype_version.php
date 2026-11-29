@@ -66,13 +66,8 @@ final readonly class prototype_version {
     }
 
     /**
-     * Whether this version is the root of a chain.
-     *
-     * @return bool true if it derives from no other prototype.
-     */
-    /**
-     * What changed between this version and the one before it, the parent
-     * included.
+     * What changed between this version and the one before it, the parent,
+     * the summary and the documentation included.
      *
      * The parent is not a field of the override set, so comparing override
      * sets alone reports a reparenting as no change at all — which is exactly
@@ -81,6 +76,18 @@ final readonly class prototype_version {
      * history said *No fields changed*. It is the one change that alters every
      * resolved value without touching a single override, so it is reported
      * first, under its own name.
+     *
+     * **The summary and the documentation are reported for the same reason**,
+     * and were missing for the same reason: they are not override fields, so a
+     * version that changed only the documentation said *No fields changed*
+     * too. They change nothing a student runs into, which is why they are
+     * reported last, but they are what an author wrote, and a history that
+     * denies a change is worse than one that ranks it low.
+     *
+     * **The support files are not here**, because a version cannot see them:
+     * they live in a file area reached through the prototype. The completion
+     * is {@see prototype_repository::differences_between()}, which is what a
+     * caller wanting the whole truth should ask.
      *
      * @param prototype_version|null $previous the version before this one.
      * @return array in the shape override_set::differences_from() returns,
@@ -100,9 +107,26 @@ final readonly class prototype_version {
             ];
         }
 
-        return $differences + $this->overrides->differences_from($previous->overrides);
+        $differences += $this->overrides->differences_from($previous->overrides);
+
+        foreach (['summary', 'documentation'] as $text) {
+            if ($this->$text !== $previous->$text) {
+                $differences[$text] = [
+                    'change' => 'changed',
+                    'from' => $previous->$text,
+                    'to' => $this->$text,
+                ];
+            }
+        }
+
+        return $differences;
     }
 
+    /**
+     * Whether this version is the root of a chain.
+     *
+     * @return bool true if it derives from no other prototype.
+     */
     public function is_root(): bool {
         return $this->parentid === null;
     }

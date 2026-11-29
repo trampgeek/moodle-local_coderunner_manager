@@ -26,6 +26,7 @@ namespace local_coderunner_manager\form;
 
 use local_coderunner_manager\prototype;
 use local_coderunner_manager\prototype_candidates;
+use local_coderunner_manager\prototype_version;
 use local_coderunner_manager\redundant_files;
 use local_coderunner_manager\scope_picker;
 use qtype_coderunner\v6\form_section;
@@ -109,6 +110,12 @@ class prototype_form extends \moodleform {
         $mform->setType('id', PARAM_INT);
         $mform->addElement('hidden', 'courseid', $this->_customdata['courseid']);
         $mform->setType('courseid', PARAM_INT);
+
+        // The past version the form was built from, if any, so that saving
+        // compares against the same baseline the author was shown rather than
+        // against whatever the prototype's draft or current version holds.
+        $mform->addElement('hidden', 'fromversion', $this->_customdata['fromversion'] ?? 0);
+        $mform->setType('fromversion', PARAM_INT);
 
         // Identity.
         $mform->addElement('header', 'identityheader', get_string('identity', 'local_coderunner_manager'));
@@ -523,10 +530,17 @@ class prototype_form extends \moodleform {
     public static function effective_parentid(
         ?prototype $prototype,
         ?int $submitted,
-        ?int $sitedefaultsid
+        ?int $sitedefaultsid,
+        ?prototype_version $editing = null
     ): ?int {
         if ($submitted) {
             return $submitted;
+        }
+        if ($editing) {
+            // The version the editor is actually on, which the caller knows
+            // and this cannot work out: it may be a past version the author
+            // asked to open, whose parent is the one to show.
+            return $editing->parentid;
         }
         if ($prototype) {
             // The draft's parent when there is a draft, since that is the

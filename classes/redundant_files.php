@@ -197,7 +197,7 @@ class redundant_files {
      * current version in place would make that record wrong, and would leave
      * an author no way back. Going through save_new_version() keeps the
      * history honest, puts a reason in the log, and makes the change
-     * reversible with restore_version().
+     * reversible by opening the old version in the editor and saving it.
      *
      * The new version carries the same overrides, parent, summary and
      * documentation, so the only difference is the file set. Nothing about how

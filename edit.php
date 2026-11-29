@@ -43,7 +43,12 @@ $courseid = optional_param('courseid', 0, PARAM_INT);
 // given no parent at all; the two differ to a prototype being created, which
 // starts from Site defaults until an author submits it without a parent.
 $parentid = optional_param('parentid', -1, PARAM_INT);
-$restore = optional_param('restore', 0, PARAM_INT);
+// A past version to open in the editor. It writes nothing -- see
+// prototype_repository::version_for_editing() -- so it needs no sesskey, and
+// the parameter is named for what it does rather than for what the old
+// `restore` did, so that a bookmarked link from before cannot silently mean
+// something else.
+$fromversion = optional_param('fromversion', 0, PARAM_INT);
 $publish = optional_param('publish', 0, PARAM_BOOL);
 $discard = optional_param('discard', 0, PARAM_BOOL);
 $diff = optional_param('diff', 0, PARAM_INT);
@@ -103,23 +108,31 @@ $PAGE->set_heading($title);
 $PAGE->navbar->add(get_string('prototypelist', 'local_coderunner_manager'), $listurl);
 $PAGE->navbar->add($title);
 
+// The draft, when there is one: an author editing again continues from what
+// they last saved rather than from what is published. A version asked for by
+// number wins over both, which is how an author brings an old one back: the
+// form opens on it, nothing is written, and saving appends it as a new
+// version. Moodle's question history works exactly this way, which is the
+// reason this does.
+$editing = $prototype?->draftversion ?? $prototype?->currentversion;
+if ($fromversion && !$readonly && $prototype) {
+    $editing = $repo->version_for_editing($prototype, $fromversion);
+}
+$own = $editing ? $editing->overrides : new override_set([], $prototype->name ?? '');
+
 // What the prototype inherits: its parent chain, without the prototype itself.
-// An unanswered menu leaves the stored parent standing, which is what an
-// author who has merely glanced at another course's library submits; see
-// prototype_form::effective_parentid().
+// An unanswered menu leaves the parent of the version being edited standing,
+// which is what an author who has merely glanced at another course's library
+// submits; see prototype_form::effective_parentid().
 $effectiveparent = prototype_form::effective_parentid(
     $prototype,
     $parentid < 0 ? null : $parentid,
-    $repo->site_defaults()?->id
+    $repo->site_defaults()?->id,
+    $editing
 );
 $inherited = $effectiveparent
     ? $repo->chain_for($effectiveparent)->resolve()
     : (new prototype_chain([]))->resolve();
-
-// The draft, when there is one: an author editing again continues from what
-// they last saved rather than from what is published.
-$editing = $prototype?->draftversion ?? $prototype?->currentversion;
-$own = $editing ? $editing->overrides : new override_set([], $prototype->name ?? '');
 
 // What this prototype may not inherit from: itself and anything descended
 // from it, which would make a cycle. The library it may inherit from is the
@@ -132,15 +145,25 @@ $exclude = $prototype
 
 if (($publish || $discard) && !$readonly && $prototype) {
     require_sesskey();
+    if ($publish && $prototype->draftversion && !$repo->differences_between(
+        $prototype,
+        $prototype->currentversion,
+        $prototype->draftversion
+    )) {
+        // Publishing it would record a version that changed nothing, which is
+        // the entry the history should never hold. The draft is left alone
+        // rather than quietly removed: discarding is the author's to ask for.
+        redirect(
+            $url,
+            get_string('nothingtopublish', 'local_coderunner_manager'),
+            null,
+            \core\output\notification::NOTIFY_INFO
+        );
+    }
     $prototype = $publish ? $repo->publish_draft($prototype) : $repo->discard_draft($prototype);
     redirect($url, get_string($publish ? 'draftpublished' : 'draftdiscarded', 'local_coderunner_manager'));
 }
 
-if ($restore && !$readonly && $prototype) {
-    require_sesskey();
-    $prototype = $repo->restore_version($prototype, $restore);
-    redirect($url, get_string('restoredfromversion', 'local_coderunner_manager', $restore));
-}
 
 // The language the template is highlighted in: resolved from the whole chain,
 // this prototype's own overrides included, or one that sets its own language
@@ -185,9 +208,20 @@ $form = new prototype_form($url, [
     // fresh id when nothing was submitted, which would be a different, empty
     // area.
     'draftitemid' => $draftid,
+    'fromversion' => $fromversion,
 ]);
 
-$form->set_data(['supportfiles' => $draftid]);
+$defaults = ['supportfiles' => $draftid];
+if ($fromversion && $editing) {
+    // Offered rather than imposed: the author came here to bring a version
+    // back, and this is what that is, but it is their message to write.
+    $defaults['commitmessage'] = get_string(
+        'restoredfromversion',
+        'local_coderunner_manager',
+        $fromversion
+    );
+}
+$form->set_data($defaults);
 
 if ($form->is_cancelled()) {
     redirect($listurl);
@@ -230,22 +264,47 @@ if (!$readonly && ($data = $form->get_data())) {
             $prototype = $repo->split_builtin($prototype);
             $splitinto = $prototype->parentid();
         }
-        if ($data->name !== $prototype->name) {
+        $renamed = $data->name !== $prototype->name;
+        if ($renamed) {
             $prototype = $repo->rename($prototype, $data->name);
         }
-        $save = $asdraft ? 'save_draft' : 'save_new_version';
-        $repo->$save(
+
+        // **A version is only recorded when it records something.** Asked
+        // after the rename, because a name lives on the prototype and not on
+        // its versions: a save that only renames has already done its work
+        // here, and is reported as the save it was rather than as nothing.
+        $differences = $repo->differences_from_current(
             $prototype,
-            // A split leaves the stock copy as the parent, which the form did
-            // not know about when it was built.
             $overrides,
             $splitinto ?? $newparent,
             $data->summary,
             $documentation,
-            $data->commitmessage,
-            $submittedfiles,
-            $documentationformat
+            $submittedfiles
         );
+        if (!$differences && !$renamed) {
+            redirect(
+                $url,
+                get_string('nothingtosave', 'local_coderunner_manager'),
+                null,
+                \core\output\notification::NOTIFY_INFO
+            );
+        }
+
+        $save = $asdraft ? 'save_draft' : 'save_new_version';
+        if ($differences) {
+            $repo->$save(
+                $prototype,
+                // A split leaves the stock copy as the parent, which the form
+                // did not know about when it was built.
+                $overrides,
+                $splitinto ?? $newparent,
+                $data->summary,
+                $documentation,
+                $data->commitmessage,
+                $submittedfiles,
+                $documentationformat
+            );
+        }
     } else {
         $repo->create(
             $data->name,
@@ -301,6 +360,12 @@ if ($diff && $prototype) {
     exit;
 }
 
+if ($fromversion && !$readonly && $editing) {
+    echo $OUTPUT->notification(
+        get_string('editingversion', 'local_coderunner_manager', $fromversion),
+        'notifymessage'
+    );
+}
 if ($readonly) {
     echo $OUTPUT->notification(
         get_string(

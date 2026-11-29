@@ -26,7 +26,8 @@
  *
  * Reports by default and changes nothing. Dropping happens only with --drop,
  * and goes through save_new_version(), so the previous file set stays in the
- * prototype's history and restore_version() puts it back.
+ * prototype's history, and opening that version in the editor and saving
+ * it puts the file back.
  *
  * Usage:
  *   php redundant_files.php [--courseid=N | --prototypeid=N] [--drop]

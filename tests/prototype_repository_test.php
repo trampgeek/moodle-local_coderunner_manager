@@ -560,64 +560,174 @@ final class prototype_repository_test extends \advanced_testcase {
     }
 
     /**
-     * Restoring writes a new version holding the old content. Nothing is
-     * rewound, so the history stays complete and the restore is itself visible
-     * in it — which matters when the restore turns out to be the mistake.
+     * A past version can be read back for an editor to open.
+     *
+     * Bringing an earlier version back is an edit rather than an action of its
+     * own, so the repository reads and the ordinary save path writes: there is
+     * no `restore_version()`. What the editor needs of the repository is this
+     * -- the version, by its number -- and that it brings back everything the
+     * version held, the parent included, so that an undo of a re-parenting
+     * undoes the re-parenting too.
      */
-    public function test_restoring_adds_a_version_rather_than_rewinding(): void {
-        $prototype = $this->repo->create('p', SITEID, new override_set(['template' => 'ONE'], 'p'));
-        $this->repo->save_new_version($prototype, new override_set(['template' => 'TWO'], 'p'), null);
-        $prototype = $this->repo->save_new_version(
-            $this->repo->get_or_fail($prototype->id),
-            new override_set(['template' => 'THREE'], 'p'),
-            null
+    public function test_a_past_version_can_be_read_back_for_editing(): void {
+        $parent = $this->repo->create('parent', SITEID, new override_set([], 'parent'));
+        $child = $this->repo->create('child', SITEID, new override_set(['template' => 'ONE'], 'child'), $parent->id);
+
+        // Detach it and change it, as an author would before regretting it.
+        $child = $this->repo->save_new_version($child, new override_set(['template' => 'TWO'], 'child'), null);
+        $this->assertNull($child->parentid());
+
+        $first = $this->repo->version_for_editing($child, 1);
+
+        $this->assertSame('ONE', $first->overrides->get('template'));
+        $this->assertSame($parent->id, $first->parentid, 'The parent it had has to come back with it.');
+        $this->assertCount(2, $this->repo->history($child->id), 'Reading a version must write nothing.');
+        $this->assertSame(
+            2,
+            $this->repo->get_or_fail($child->id)->currentversion->version,
+            'And must not change which version is current.'
         );
-
-        $restored = $this->repo->restore_version($prototype, 1);
-
-        $this->assertSame(4, $restored->currentversion->version, 'Restoring did not add a version.');
-        $this->assertSame('ONE', $restored->currentversion->overrides->get('template'));
-        $this->assertCount(4, $this->repo->history($prototype->id), 'A version was lost.');
     }
 
     /**
-     * The restore says what it did, so the history explains itself.
-     */
-    public function test_a_restore_records_where_it_came_from(): void {
-        $prototype = $this->repo->create('p', SITEID, new override_set(['template' => 'ONE'], 'p'));
-        $prototype = $this->repo->save_new_version($prototype, new override_set(['template' => 'TWO'], 'p'), null);
-
-        $restored = $this->repo->restore_version($prototype, 1);
-
-        $this->assertStringContainsString('1', $restored->currentversion->commitmessage);
-    }
-
-    /**
-     * Restoring a version that does not exist is refused rather than silently
+     * Asking for a version that does not exist is refused rather than silently
      * doing nothing.
      */
-    public function test_restoring_a_missing_version_is_refused(): void {
+    public function test_reading_a_missing_version_is_refused(): void {
         $prototype = $this->repo->create('p', SITEID, new override_set([], 'p'));
 
         $this->expectException(\moodle_exception::class);
-        $this->repo->restore_version($prototype, 99);
+        $this->repo->version_for_editing($prototype, 99);
     }
 
     /**
-     * A restored version brings back the parent it had, so an undo of a
-     * re-parenting undoes the re-parenting too.
+     * The history reports a change of summary, documentation or support file.
+     *
+     * It reported neither for a long time: `changes_from()` compared the
+     * parent and the overrides, so a version that changed only the
+     * documentation said *No fields changed* -- denying a change the author
+     * had just made. Found on 30 November while answering why a contentless
+     * version could exist at all, and the two faults are related: the history
+     * has to be able to describe every version it is willing to hold.
      */
-    public function test_restoring_brings_back_the_parent(): void {
-        $parent = $this->repo->create('parent', SITEID, new override_set([], 'parent'));
-        $child = $this->repo->create('child', SITEID, new override_set([], 'child'), $parent->id);
+    public function test_the_history_reports_every_kind_of_change(): void {
+        $prototype = $this->repo->create(
+            'p',
+            SITEID,
+            new override_set(['template' => 'T'], 'p'),
+            null,
+            'first summary',
+            'first documentation'
+        );
+        $first = $prototype->currentversion;
 
-        // Detach it, then restore the version that was attached.
-        $child = $this->repo->save_new_version($child, new override_set([], 'child'), null);
-        $this->assertNull($child->parentid());
+        // Summary only.
+        $prototype = $this->repo->save_new_version(
+            $prototype,
+            $first->overrides,
+            $first->parentid,
+            'second summary',
+            'first documentation'
+        );
+        $this->assertSame(
+            ['summary'],
+            array_keys($this->repo->differences_between($prototype, $first, $prototype->currentversion))
+        );
 
-        $restored = $this->repo->restore_version($child, 1);
+        // Documentation only.
+        $second = $prototype->currentversion;
+        $prototype = $this->repo->save_new_version(
+            $prototype,
+            $second->overrides,
+            $second->parentid,
+            $second->summary,
+            'second documentation'
+        );
+        $this->assertSame(
+            ['documentation'],
+            array_keys($this->repo->differences_between($prototype, $second, $prototype->currentversion))
+        );
 
-        $this->assertSame($parent->id, $restored->parentid());
+        // A support file only.
+        $third = $prototype->currentversion;
+        $prototype = $this->repo->save_new_version(
+            $prototype,
+            $third->overrides,
+            $third->parentid,
+            $third->summary,
+            $third->documentation,
+            '',
+            []
+        );
+        get_file_storage()->create_file_from_string([
+            'contextid' => $this->repo->file_contextid($prototype),
+            'component' => prototype_repository::COMPONENT,
+            'filearea' => prototype_repository::FILEAREA,
+            'itemid' => $prototype->currentversion->id,
+            'filepath' => '/',
+            'filename' => 'added.py',
+        ], "NEW = 1\n");
+        $this->assertSame(
+            ['supportfiles'],
+            array_keys($this->repo->differences_between($prototype, $third, $prototype->currentversion))
+        );
+    }
+
+    /**
+     * A save that would record nothing is reported as changing nothing.
+     *
+     * The guard the editor asks before it writes, so that the history can
+     * never hold a version whose every field is the one before it. Compared
+     * against the **current** version, because that is the one a new version
+     * would follow.
+     */
+    public function test_a_save_that_changes_nothing_reports_no_differences(): void {
+        $prototype = $this->repo->create(
+            'p',
+            SITEID,
+            new override_set(['template' => 'T'], 'p'),
+            null,
+            'a summary',
+            'some documentation'
+        );
+        $current = $prototype->currentversion;
+
+        $this->assertSame(
+            [],
+            $this->repo->differences_from_current(
+                $prototype,
+                $current->overrides,
+                $current->parentid,
+                $current->summary,
+                $current->documentation,
+                []
+            ),
+            'Saving what is already stored records nothing.'
+        );
+
+        // And each kind of change on its own is seen.
+        $this->assertSame(
+            ['template'],
+            array_keys($this->repo->differences_from_current(
+                $prototype,
+                new override_set(['template' => 'CHANGED'], 'p'),
+                $current->parentid,
+                $current->summary,
+                $current->documentation,
+                []
+            ))
+        );
+        $this->assertSame(
+            ['summary'],
+            array_keys($this->repo->differences_from_current(
+                $prototype,
+                $current->overrides,
+                $current->parentid,
+                'a different summary',
+                $current->documentation,
+                []
+            ))
+        );
     }
 
     /**

@@ -25,6 +25,7 @@
 namespace local_coderunner_manager\output;
 
 use local_coderunner_manager\prototype;
+use local_coderunner_manager\prototype_repository;
 use local_coderunner_manager\prototype_version;
 use qtype_coderunner\v6\field_registry;
 
@@ -121,7 +122,7 @@ class history_table {
 
         $changes = $previous === null
             ? get_string('firstversion', 'local_coderunner_manager')
-            : self::describe($version->changes_from($previous));
+            : self::describe((new prototype_repository())->differences_between($prototype, $previous, $version));
 
         $user = $version->usermodified ? $DB->get_record('user', ['id' => $version->usermodified]) : null;
 
@@ -144,14 +145,18 @@ class history_table {
         $row .= \html_writer::tag('td', $changes, ['class' => 'small']);
 
         if ($canrestore) {
+            // **No sesskey, because following it writes nothing.** It loads
+            // this version into the editor, as Moodle's question history
+            // loads a past version of a question, and the author saves it if
+            // that is what they want. The current version is left without the
+            // link, since the form already shows it.
             $iscurrent = $prototype->currentversion && $prototype->currentversion->id === $version->id;
             $row .= \html_writer::tag('td', $iscurrent ? '' : \html_writer::link(
                 new \moodle_url('/local/coderunner_manager/edit.php', [
                     'id' => $prototype->id,
-                    'restore' => $version->version,
-                    'sesskey' => sesskey(),
+                    'fromversion' => $version->version,
                 ]),
-                get_string('restoreversion', 'local_coderunner_manager'),
+                get_string('editthisversion', 'local_coderunner_manager'),
                 ['class' => 'btn btn-secondary btn-sm']
             ));
         }
@@ -179,8 +184,18 @@ class history_table {
      * @return string the label.
      */
     protected static function change_label(string $name): string {
-        return $name === 'parentid'
-            ? get_string('parentprototype', 'local_coderunner_manager')
+        // Four of the things a version records are not override fields and so
+        // have no registry entry to take a label from: its parent, its
+        // summary, its documentation and its support files.
+        $notfields = [
+            'parentid' => 'parentprototype',
+            'summary' => 'summary',
+            'documentation' => 'documentation',
+            'supportfiles' => 'supportfiles',
+        ];
+
+        return isset($notfields[$name])
+            ? get_string($notfields[$name], 'local_coderunner_manager')
             : field_registry::get($name)->label();
     }
 
