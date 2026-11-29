@@ -25,6 +25,7 @@
 use local_coderunner_manager\form\prototype_form;
 use local_coderunner_manager\output\history_table;
 use local_coderunner_manager\output\version_diff;
+use local_coderunner_manager\prototype_installer;
 use local_coderunner_manager\prototype_repository;
 use qtype_coderunner\v6\override_set;
 use qtype_coderunner\v6\prototype_chain;
@@ -73,7 +74,16 @@ if ($courseid == SITEID && !is_siteadmin()) {
 // consequences are. Everyone else sees it read-only, which they need: choosing
 // a prototype means seeing what it sets.
 $isbuiltin = $prototype && $prototype->builtin && !$prototype->issitedefaults;
-$readonly = $isbuiltin && !(is_siteadmin() && $courseid == SITEID);
+
+// A **stock copy** -- the half a split leaves behind -- is read-only for
+// everyone, administrators included. Editing it would split it again, giving
+// a "python3 (stock) (stock)" and a third layer in the chain, and the edit
+// would reach nothing: the layer above already overrides the fields an
+// administrator customises, so its value goes on winning. Both halves of that
+// were measured. The sensible edit is the prototype that inherits from this
+// one, which is the row still holding the plain name.
+$isstock = $prototype && prototype_installer::is_stock_copy($prototype);
+$readonly = ($isbuiltin && !(is_siteadmin() && $courseid == SITEID)) || $isstock;
 
 $pageparams = $id ? ['id' => $id] : ['courseid' => $courseid];
 $url = new moodle_url('/local/coderunner_manager/edit.php', $pageparams);
@@ -292,7 +302,14 @@ if ($diff && $prototype) {
 }
 
 if ($readonly) {
-    echo $OUTPUT->notification(get_string('builtinreadonly', 'local_coderunner_manager'), 'notifymessage');
+    echo $OUTPUT->notification(
+        get_string(
+            $isstock ? 'stockreadonly' : 'builtinreadonly',
+            'local_coderunner_manager',
+            $prototype->name
+        ),
+        'notifymessage'
+    );
 }
 if ($prototype && $prototype->has_draft()) {
     // What publishing would affect, shown with the button rather than after

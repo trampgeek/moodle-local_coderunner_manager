@@ -297,15 +297,27 @@ class prototype_repository {
      * uuid rather than by name, and the administrator's overrides go on
      * applying over whatever the stock copy now says. See decision 23.
      *
+     * **A stock copy cannot be split again.** It is already the product of a
+     * split, so splitting it would make a "python3 (stock) (stock)", a third
+     * layer in the chain, and a change that reaches nothing -- the layer above
+     * already overrides the fields an administrator customises, so its value
+     * goes on winning. The editor and the import both refuse before they get
+     * here, with something to read; this is the backstop that keeps the
+     * invariant out of reach of a caller that forgets.
+     *
      * @param prototype $builtin the built-in being edited.
      * @return prototype the same prototype, no longer a built-in, now a child.
-     * @throws \coding_exception if the prototype is not a built-in.
+     * @throws \coding_exception if the prototype is not a built-in, or is the
+     *      stock copy left by a split.
      */
     public function split_builtin(prototype $builtin): prototype {
         global $DB;
 
         if (!$builtin->builtin) {
             throw new \coding_exception("Prototype '{$builtin->name}' is not a built-in and cannot be split.");
+        }
+        if (prototype_installer::is_stock_copy($builtin)) {
+            throw new \coding_exception("Prototype '{$builtin->name}' is a stock copy and cannot be split again.");
         }
 
         $transaction = $DB->start_delegated_transaction();
@@ -921,7 +933,20 @@ class prototype_repository {
         $record = (object) [
             'name' => $name,
             'courseid' => $courseid,
-            'uuid' => $uuid !== '' ? $uuid : \core\uuid::generate(),
+            // A built-in's uuid is derived from its name (decision 23), so
+            // one created without an explicit uuid takes the derived one
+            // rather than a random version 4. The installer always passes it
+            // and so is unaffected; what this closes is a built-in minted
+            // anywhere else -- a test fixture, a generator -- carrying a uuid
+            // that its name does not derive to, which is the signal
+            // {@see prototype_installer::is_stock_copy()} reads as *this row
+            // is the copy a split left behind*. Enforced here rather than
+            // asked of every caller, because it is an invariant of the scheme
+            // and not a courtesy. `split_builtin()` passes the uuid it means,
+            // which is how the stock copy is the one intended exception.
+            'uuid' => $uuid !== ''
+                ? $uuid
+                : ($builtin ? prototype_installer::builtin_uuid($name) : \core\uuid::generate()),
             'builtin' => $builtin ? 1 : 0,
             'issitedefaults' => $issitedefaults ? 1 : 0,
             'currentversionid' => null,

@@ -167,6 +167,7 @@ $string['prototypemanager'] = 'Prototype manager';
 $string['prototypemanager_desc'] = 'Create and edit the prototypes that questions inherit their settings from.';
 $string['viewprototype'] = 'View prototype: {$a}';
 $string['builtinreadonly'] = 'This is a built-in prototype, shown read-only. A site administrator can edit it from the site prototypes page, where the first change splits it: the stock version moves to a copy that later CodeRunner releases go on updating, and this one keeps its name, its children and its questions. To build on it instead, make a child prototype and override only what differs.';
+$string['stockreadonly'] = '{$a} is CodeRunner\'s own copy of a built-in question type, kept when the built-in was split by an edit or an import, and shown read-only. Further edits or imports of the stock prototype are not allowed: later CodeRunner releases go on updating it, which is the point of the split. Change the prototype that inherits from it instead -- the one still holding the plain name -- since that is what a question resolves from.';
 $string['stockname'] = '{$a} (stock)';
 $string['builtinsplit'] = 'This was a built-in prototype. Your changes are kept in it, and the version CodeRunner ships has been copied to {$a}, which it inherits from. Future CodeRunner releases update that copy, and your changes continue to apply on top of it.';
 $string['splitfrombuiltin'] = 'Separated from the built-in prototype, which was copied to {$a}.';

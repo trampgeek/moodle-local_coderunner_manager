@@ -95,6 +95,41 @@ class prototype_installer {
     }
 
     /**
+     * Whether this prototype is the stock copy left behind by a split.
+     *
+     * **The rule is a row-local consequence of decision 23.** A built-in's
+     * uuid is derived from its canonical name, and `install_builtins()` writes
+     * that derived uuid for every built-in it creates. So a built-in whose
+     * **name does not derive to its own uuid** has been renamed away from its
+     * canonical name, and the only thing that renames a built-in is
+     * {@see prototype_repository::split_builtin()}, which gives the stock copy
+     * a ` (stock) ` name while it keeps the uuid.
+     *
+     * Nothing else can produce such a row: `restore_prototype()` -- the one
+     * path a restore or an import creates a prototype by -- writes
+     * `builtin => 0` unconditionally, so neither can mint a built-in at all.
+     * Checked against the development site, where all nine pristine built-ins
+     * derive to their own uuid and the one split product does not.
+     *
+     * **It is asked of the row itself rather than of its children**, which is
+     * what makes it hold after a second split: in that state the derived-uuid
+     * row's child is another stock copy, whose name derives to nothing
+     * relevant, so a rule that looked downwards would say *not split* exactly
+     * where the answer matters most.
+     *
+     * A stock copy is CodeRunner's to maintain: the next release rewrites it,
+     * which is the whole point of the split, and an edit or an import onto it
+     * is refused -- see `edit.php` and
+     * {@see \qtype_coderunner\v6\prototype_import::classify()}.
+     *
+     * @param prototype $prototype the prototype to test.
+     * @return bool true if it is a stock copy.
+     */
+    public static function is_stock_copy(prototype $prototype): bool {
+        return (bool) $prototype->builtin && self::builtin_uuid($prototype->name) !== $prototype->uuid;
+    }
+
+    /**
      * Queue the migration task if the site still needs it.
      *
      * Called from the install step, where the tables have just been created and

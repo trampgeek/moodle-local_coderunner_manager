@@ -79,15 +79,15 @@ class import_plan {
         $out = \html_writer::tag('p', get_string('importplanintro', 'local_coderunner_manager'));
         $out .= self::table($plan['entries']);
 
-        if (!empty($plan['shipped'])) {
+        if (!empty($plan['namedonly'])) {
             // Said rather than passed over: the file names more prototypes
             // than this table has rows, and an author who counted them would
             // otherwise wonder which went missing.
             $out .= \html_writer::tag(
                 'p',
-                $plan['shipped'] === 1
+                $plan['namedonly'] === 1
                     ? get_string('importignoringbuiltin', 'local_coderunner_manager')
-                    : get_string('importignoringbuiltins', 'local_coderunner_manager', $plan['shipped']),
+                    : get_string('importignoringbuiltins', 'local_coderunner_manager', $plan['namedonly']),
                 ['class' => 'text-muted']
             );
         }

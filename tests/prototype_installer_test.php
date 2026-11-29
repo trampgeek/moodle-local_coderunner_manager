@@ -65,6 +65,52 @@ final class prototype_installer_test extends \advanced_testcase {
     }
 
     /**
+     * A split leaves a stock copy, which is recognised and cannot be split.
+     *
+     * The rule is row-local and a consequence of decision 23: a built-in's
+     * uuid is derived from its canonical name, so a built-in whose name does
+     * *not* derive to its own uuid has been renamed, and only a split renames
+     * one. Asked of the row rather than of its children deliberately -- a
+     * built-in on a real site has user prototypes hanging from it, which a
+     * downward-looking rule cannot tell from the layer a split leaves.
+     */
+    public function test_a_split_leaves_a_recognisable_stock_copy(): void {
+        (new prototype_installer())->install_builtins();
+        $repo = new prototype_repository();
+
+        $pristine = $repo->find_by_name_for_course('python3', SITEID);
+        $this->assertFalse(
+            prototype_installer::is_stock_copy($pristine),
+            'A built-in as shipped is not a stock copy.'
+        );
+
+        // A user prototype hanging from the built-in, which is the shape that
+        // defeated the first version of this rule.
+        $mine = $repo->create(
+            'mine',
+            SITEID,
+            new \qtype_coderunner\v6\override_set(['template' => 'M'], 'mine'),
+            $pristine->id
+        );
+        $this->assertFalse(prototype_installer::is_stock_copy($mine));
+
+        $layer = $repo->split_builtin($pristine);
+        $stock = $repo->get_or_fail($layer->currentversion->parentid);
+
+        $this->assertSame('python3 (stock)', $stock->name);
+        $this->assertTrue(prototype_installer::is_stock_copy($stock), 'The copy a split leaves behind.');
+        $this->assertFalse(
+            prototype_installer::is_stock_copy($layer),
+            'The row that keeps the plain name is the one to edit, not a stock copy.'
+        );
+
+        // And it cannot be split again, whatever a caller believes: that would
+        // make a "python3 (stock) (stock)" and a change reaching nothing.
+        $this->expectException(\coding_exception::class);
+        $repo->split_builtin($stock);
+    }
+
+    /**
      * A deleted built-in is put back, and only it.
      *
      * What the *Reinstall built-in types* action on the library page rests on.
