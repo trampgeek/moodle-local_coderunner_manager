@@ -1571,6 +1571,145 @@ class prototype_repository {
     }
 
     /**
+     * Every prototype on the site, whatever course owns it.
+     *
+     * For the maintenance passes that are about the installation rather than
+     * about one author's library -- pruning histories, and the file audit.
+     * {@see list_for_course()} is the one to use everywhere else: it answers
+     * *what may this course build on*, which deliberately excludes another
+     * course's prototypes.
+     *
+     * @return prototype[] prototypes, keyed by id, ordered by course then name.
+     */
+    public function all_prototypes(): array {
+        global $DB;
+
+        return $this->prototypes_from_records(
+            $DB->get_records(self::PROTOTYPES, null, 'courseid ASC, name ASC')
+        );
+    }
+
+    /**
+     * The versions a prune would remove: all but the newest few and those in use.
+     *
+     * Design section 9 asks for history "back to the last N versions plus any
+     * that are still in use", and **what is in use is a short list**: the
+     * current version and the draft, if there is one. Nothing else refers to a
+     * version row. In particular no attempt does, because decision 11 defers
+     * pinning attempts to prototype versions past 6.0 -- checked rather than
+     * assumed, since the whole safety of this rests on it: nothing in either
+     * plugin reads or writes the `_prototypeversions` variable that pinning
+     * would have used.
+     *
+     * Counted by position from the newest rather than by version number, which
+     * may have gaps once this has run.
+     *
+     * **Version numbers are not renumbered** and the gaps are left showing.
+     * They are what the history records, what a commit message refers to and
+     * what an author will have written down; closing the gaps would renumber
+     * the past to tidy it. One visible consequence: the history describes each
+     * version against the one before it, so after a prune a surviving version
+     * is described against its surviving predecessor, which is a larger change
+     * than it was. That is honest -- it is the change the history can still
+     * account for.
+     *
+     * @param int $prototypeid the prototype whose history to examine.
+     * @param int $keep how many of the newest versions to keep, at least one.
+     * @return prototype_version[] the versions that would go, newest first.
+     * @throws \coding_exception if asked to keep fewer than one.
+     */
+    public function prunable_versions(int $prototypeid, int $keep): array {
+        if ($keep < 1) {
+            throw new \coding_exception('A prototype must keep at least one version.');
+        }
+
+        $prototype = $this->get_or_fail($prototypeid);
+        $inuse = [];
+        foreach ([$prototype->currentversion, $prototype->draftversion] as $version) {
+            if ($version !== null) {
+                $inuse[$version->id] = true;
+            }
+        }
+
+        $prunable = [];
+        $position = 0;
+        foreach ($this->history($prototypeid) as $version) {
+            if ($position >= $keep && !isset($inuse[$version->id])) {
+                $prunable[] = $version;
+            }
+            $position++;
+        }
+
+        return $prunable;
+    }
+
+    /**
+     * Remove them, with the support files each version holds.
+     *
+     * A version's files live in a file area of their own, keyed by the version
+     * id, so they go the way {@see delete()} takes them: the area first, then
+     * the row, inside one transaction. The file API stores content by hash, so
+     * a file a surviving version also holds keeps its content and loses only
+     * this version's reference to it.
+     *
+     * @param prototype $prototype the prototype to prune.
+     * @param int $keep how many of the newest versions to keep.
+     * @return int how many versions were removed.
+     */
+    public function prune_history(prototype $prototype, int $keep): int {
+        global $DB;
+
+        $prunable = $this->prunable_versions($prototype->id, $keep);
+        if (!$prunable) {
+            return 0;
+        }
+
+        $transaction = $DB->start_delegated_transaction();
+
+        $fs = get_file_storage();
+        $contextid = $this->file_contextid($prototype);
+        foreach ($prunable as $version) {
+            $fs->delete_area_files($contextid, self::COMPONENT, self::FILEAREA, $version->id);
+            $DB->delete_records(self::VERSIONS, ['id' => $version->id]);
+        }
+
+        $transaction->allow_commit();
+
+        return count($prunable);
+    }
+
+    /**
+     * Prune every prototype on the site, and say what that came to.
+     *
+     * **The loop lives here rather than in the page** so that the destructive
+     * half of pruning can be tested without a site-wide act: a page that can
+     * only be exercised by trimming every real history on the installation is
+     * a page that goes untested, and this one is irreversible.
+     *
+     * Each prototype is its own transaction, through {@see prune_history()}.
+     * One that fails therefore leaves the prototypes already done pruned,
+     * which is the right way round for a maintenance pass: the work that
+     * succeeded is sound, and running it again finishes the job.
+     *
+     * @param int $keep how many of the newest versions each should keep.
+     * @return array{versions: int, prototypes: int} versions removed, and how
+     *      many prototypes lost any.
+     */
+    public function prune_all_histories(int $keep): array {
+        $versions = 0;
+        $prototypes = 0;
+        foreach ($this->all_prototypes() as $prototype) {
+            $went = $this->prune_history($prototype, $keep);
+            if ($went > 0) {
+                $versions += $went;
+                $prototypes++;
+            }
+        }
+
+        return ['versions' => $versions, 'prototypes' => $prototypes];
+    }
+
+    /**
      * Every saved version of a prototype, newest first.
      *
      * @param int $prototypeid the prototype id.

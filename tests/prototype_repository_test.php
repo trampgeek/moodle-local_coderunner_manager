@@ -826,4 +826,188 @@ final class prototype_repository_test extends \advanced_testcase {
 
         $this->assertSame([], $this->repo->dependants_by_course($prototype->id));
     }
+
+    /**
+     * Pruning keeps the newest few versions and removes the rest.
+     *
+     * Design section 9's rule, counted by position from the newest rather than
+     * by version number, since the numbers have gaps once this has run.
+     */
+    public function test_pruning_keeps_the_newest_versions(): void {
+        $prototype = $this->versions_of('prunable', 6);
+        $this->assertCount(6, $this->repo->history($prototype->id));
+
+        $prunable = $this->repo->prunable_versions($prototype->id, 2);
+        $this->assertSame([4, 3, 2, 1], array_map(fn($v) => $v->version, $prunable), 'Newest first.');
+
+        $this->assertSame(4, $this->repo->prune_history($prototype, 2));
+        $this->assertSame([6, 5], array_keys($this->repo->history($prototype->id)));
+
+        // Idempotent: a second pass has nothing left to take.
+        $this->assertSame(0, $this->repo->prune_history($this->repo->get_or_fail($prototype->id), 2));
+    }
+
+    /**
+     * The published version and the draft survive wherever they sit.
+     *
+     * The whole of what "still in use" means, now that decision 11 has
+     * deferred pinning attempts to versions: if either of these went, the
+     * prototype would resolve to nothing or an author would lose work. The
+     * fixture puts the published version *outside* the keep window, which a
+     * draft does for free -- `save_draft()` leaves `currentversionid` on the
+     * published row and points `draftversionid` at the newer one.
+     */
+    public function test_pruning_never_removes_the_current_version_or_the_draft(): void {
+        $prototype = $this->versions_of('inuse', 4);
+        $prototype = $this->repo->save_draft(
+            $this->repo->get_or_fail($prototype->id),
+            new override_set(['template' => 'A DRAFT'], 'inuse'),
+            $prototype->currentversion->parentid
+        );
+
+        $current = $prototype->currentversion;
+        $draft = $prototype->draftversion;
+        $this->assertNotNull($draft, 'The fixture needs a draft to be worth anything.');
+        $this->assertNotSame($current->id, $draft->id);
+
+        // Keeping one would leave only the draft, which is the newest row, so
+        // the published version survives on the in-use rule alone.
+        $this->repo->prune_history($prototype, 1);
+
+        $surviving = array_map(fn($v) => $v->id, $this->repo->history($prototype->id));
+        $this->assertContains($current->id, $surviving, 'The published version must survive.');
+        $this->assertContains($draft->id, $surviving, 'An unpublished draft must survive.');
+        $this->assertCount(2, $surviving, 'And nothing else needed keeping.');
+    }
+
+    /**
+     * A version's support files go with it, and the survivor keeps its own.
+     *
+     * Each version has a file area of its own, keyed by the version id, so
+     * pruning has to take the area as well as the row or the files outlive
+     * the history. The file API stores content by hash, so the copy a
+     * surviving version holds keeps its content when an older version's
+     * reference to the same bytes goes.
+     */
+    public function test_pruning_removes_a_versions_files_and_keeps_the_survivors(): void {
+        $prototype = $this->repo->create('filey', SITEID, new override_set(['template' => 'V1'], 'filey'));
+        $first = $prototype->currentversion;
+        $this->write_file($prototype, $first->id, 'shared.py', "SHARED = 1\n");
+
+        // Two more versions, each carrying the previous version's files
+        // forward, which is what passing null for them means.
+        for ($v = 2; $v <= 3; $v++) {
+            $prototype = $this->repo->save_new_version(
+                $this->repo->get_or_fail($prototype->id),
+                new override_set(['template' => "V$v"], 'filey'),
+                $first->parentid,
+                '',
+                '',
+                "version $v",
+                null
+            );
+        }
+        $current = $prototype->currentversion;
+        $this->write_file($prototype, $current->id, 'extra.py', "EXTRA = 1\n");
+
+        $this->assertSame(['shared.py'], array_keys($this->repo->version_files($prototype, $first->id)));
+
+        $this->assertSame(2, $this->repo->prune_history($prototype, 1));
+
+        $this->assertSame(
+            [],
+            array_keys($this->repo->version_files($prototype, $first->id)),
+            'A pruned version must take its file area with it.'
+        );
+        $survivors = $this->repo->version_files($prototype, $current->id);
+        $this->assertSame(['extra.py', 'shared.py'], array_keys($survivors));
+        $this->assertSame(
+            "SHARED = 1\n",
+            $survivors['shared.py']->get_content(),
+            'Content shared with a pruned version must still be readable.'
+        );
+    }
+
+    /**
+     * The site-wide pass prunes every prototype and counts what it took.
+     *
+     * The page's confirm button calls exactly this, which is why the loop is
+     * here: a page whose destructive half can only be exercised by trimming
+     * every real history on an installation is a page that goes untested.
+     */
+    public function test_pruning_the_whole_site_counts_what_it_removed(): void {
+        $this->versions_of('busy', 5);
+        $this->versions_of('busier', 4);
+        $this->versions_of('quiet', 2);
+
+        $done = $this->repo->prune_all_histories(2);
+
+        $this->assertSame(
+            ['versions' => 5, 'prototypes' => 2],
+            $done,
+            'Three and two versions from the two with history, and the short one untouched.'
+        );
+        foreach (['busy' => 2, 'busier' => 2, 'quiet' => 2] as $name => $expected) {
+            $prototype = $this->repo->find_by_name_for_course($name, SITEID);
+            $this->assertCount($expected, $this->repo->history($prototype->id), "$name kept the wrong number.");
+        }
+
+        $this->assertSame(
+            ['versions' => 0, 'prototypes' => 0],
+            $this->repo->prune_all_histories(2),
+            'A second pass has nothing to do.'
+        );
+    }
+
+    /**
+     * Keeping fewer than one version is a programming error, not a wipe.
+     */
+    public function test_pruning_refuses_to_keep_nothing(): void {
+        $prototype = $this->versions_of('refused', 2);
+
+        $this->expectException(\coding_exception::class);
+        $this->repo->prunable_versions($prototype->id, 0);
+    }
+
+    /**
+     * Put a support file on one of a prototype's versions.
+     *
+     * @param \local_coderunner_manager\prototype $prototype the prototype.
+     * @param int $versionid the version whose area it belongs in.
+     * @param string $filename the file's name.
+     * @param string $content its content.
+     */
+    private function write_file($prototype, int $versionid, string $filename, string $content): void {
+        get_file_storage()->create_file_from_string([
+            'contextid' => $this->repo->file_contextid($prototype),
+            'component' => prototype_repository::COMPONENT,
+            'filearea' => prototype_repository::FILEAREA,
+            'itemid' => $versionid,
+            'filepath' => '/',
+            'filename' => $filename,
+        ], $content);
+    }
+
+    /**
+     * A prototype with the given number of versions, each differing.
+     *
+     * @param string $name the prototype name.
+     * @param int $count how many versions it should end up with.
+     * @return \local_coderunner_manager\prototype the prototype.
+     */
+    private function versions_of(string $name, int $count) {
+        $prototype = $this->repo->create($name, SITEID, new override_set(['template' => 'V1'], $name));
+        for ($v = 2; $v <= $count; $v++) {
+            $prototype = $this->repo->save_new_version(
+                $this->repo->get_or_fail($prototype->id),
+                new override_set(['template' => "V$v"], $name),
+                $prototype->currentversion->parentid,
+                '',
+                '',
+                "version $v"
+            );
+        }
+
+        return $prototype;
+    }
 }
