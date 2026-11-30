@@ -426,6 +426,72 @@ final class question_migrator_test extends \qtype_coderunner_testcase {
         );
     }
 
+    /**
+     * A question in the *front page's* bank resolves like any other.
+     *
+     * Reported from coderunner.org.nz on 30 November: after the 6.0 upgrade
+     * every question in the front page course said "Missing or broken
+     * prototype", while every other course was fine.
+     *
+     * The cause is that `qtype_coderunner::prototype_contexts()` adds the
+     * front page's bank unconditionally and then adds every bank of the
+     * question's own course -- which for a front page question is the same
+     * bank, so the context came back twice. CodeRunner 5 never noticed,
+     * because `get_prototype()` passes the list to one SQL `IN` clause and
+     * keys the result by question id. The migration walks the list in PHP
+     * instead, so the single prototype was counted twice, read as "more than
+     * one of that name", and the question left unresolvable.
+     */
+    public function test_a_front_page_question_resolves_its_prototype(): void {
+        global $DB;
+
+        // The front page's *system* bank, which is the ingredient that makes
+        // this fail: prototype_contexts() adds it once as the site bank and
+        // again as a bank of the question's own course. Created through core's
+        // own helper, because what marks it is its TYPE_SYSTEM record rather
+        // than anything about the module.
+        $systembank = \core_question\local\bank\question_bank_helper::get_default_open_instance_system_type(
+            get_site(),
+            true
+        );
+        $this->bankcontextid = (int) $systembank->context->id;
+
+        $this->make_prototype_question('frontpage_type');
+        (new prototype_installer())->snapshot_user_prototypes();
+        $question = $this->make_plain_question('frontpage_type');
+        $this->unmigrate($question);
+
+        $counts = (new question_migrator())->migrate();
+
+        $this->assertSame(0, $counts['broken'], 'A front page question must not be left broken.');
+        $this->assertNotNull(
+            $DB->get_field('question_coderunner_options', 'prototypeid', ['questionid' => $question->id]),
+            'The question should be pointing at its prototype.'
+        );
+    }
+
+    /**
+     * And the context list it rests on holds no duplicates.
+     *
+     * Asked of the question type directly, because this is where the fault
+     * was and because three callers now expand that list: the migration, the
+     * legacy-question cleanup script and the old resolver.
+     */
+    public function test_the_front_page_prototype_contexts_are_distinct(): void {
+        global $CFG;
+
+        require_once($CFG->dirroot . '/question/type/coderunner/questiontype.php');
+        \core_question\local\bank\question_bank_helper::get_default_open_instance_system_type(get_site(), true);
+
+        $contexts = \qtype_coderunner::prototype_contexts(\context_course::instance(SITEID));
+
+        $this->assertSame(
+            array_values(array_unique($contexts)),
+            array_values($contexts),
+            'The front page bank was listed twice: once as the site bank and once as its own course\'s.'
+        );
+    }
+
     private function make_question_with_prototype(): object {
         $this->make_prototype_question('migrate_me');
         (new prototype_installer())->snapshot_user_prototypes();

@@ -89,6 +89,27 @@ function xmldb_local_coderunner_manager_upgrade($oldversion): bool {
         upgrade_plugin_savepoint(true, 2026110702, 'local', 'coderunner_manager');
     }
 
+    if ($oldversion < 2026113002) {
+        // One sweep for every site that upgraded to 6.0 before the front page
+        // fix. `qtype_coderunner::prototype_contexts()` returned the site's
+        // question bank twice for a question in the front page course -- once
+        // as the site bank and again as a bank of the question's own course --
+        // so the migration counted one prototype as two, read that as "more
+        // than one of that name", and left every such question with a null
+        // prototype id. They report "Missing or broken prototype" and cannot
+        // be edited. Reported from coderunner.org.nz on 30 November.
+        //
+        // Queued here against a version rather than left to
+        // queue_migration_if_needed(), whose standing test is "no overrides
+        // document": these rows have one, because the migration converted them
+        // and only failed to resolve the reference. That test is deliberately
+        // narrow -- it cannot tell a question waiting for its prototype from
+        // one that is simply broken, of which a real site has hundreds, and
+        // would otherwise queue a sweep on every upgrade for ever.
+        \local_coderunner_manager\prototype_installer::queue_migration();
+        upgrade_plugin_savepoint(true, 2026113002, 'local', 'coderunner_manager');
+    }
+
     // Checked on every upgrade rather than inside a version guard, because the
     // case it recovers from is a task that was lost, which carries no version
     // of its own. It queues nothing when the prototypes are present and every
