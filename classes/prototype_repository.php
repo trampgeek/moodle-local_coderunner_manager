@@ -1105,6 +1105,12 @@ class prototype_repository {
 
         $transaction->allow_commit();
 
+        // A name that did not exist a moment ago may be one that questions
+        // have been waiting for. After the commit, so that the sweep sees the
+        // prototype, and {@see prototype_installer::sweep_for_new_name()} does
+        // nothing at all unless some question is asking for this name.
+        prototype_installer::sweep_for_new_name($name);
+
         return $this->get_or_fail($record->id);
     }
 
@@ -1421,6 +1427,11 @@ class prototype_repository {
         // authoring form names as the source of an inherited value. Without
         // this, a renamed prototype goes on being credited under its old name.
         $this->notify_dependent_questions($prototype->id);
+
+        // The new name may be one that broken questions are asking for. The
+        // old one is not revisited: a question naming it is still asking for
+        // something that no longer exists.
+        prototype_installer::sweep_for_new_name($name);
 
         return $this->get_or_fail($prototype->id);
     }

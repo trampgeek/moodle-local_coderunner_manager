@@ -337,6 +337,140 @@ final class question_migrator_test extends \qtype_coderunner_testcase {
     }
 
     /**
+     * A question resolves against a prototype of its name that exists only in
+     * the manager.
+     *
+     * The case every broken question on a site already upgraded to 6.0 is in.
+     * Resolution looks for a CodeRunner 5 prototype *question* of the name and
+     * then for the prototype snapshotted from it, and 6.0 has no way to create
+     * a prototype question: they went on 28 November. So without the name
+     * lookup there was nothing an author could do about a question asking for
+     * a type that does not exist -- creating the type in the manager, which is
+     * the only way to create one, left the question just as broken.
+     */
+    public function test_a_question_resolves_a_manager_prototype_of_its_name(): void {
+        global $DB;
+
+        $question = $this->make_plain_question('created_in_six');
+        $this->unmigrate($question);
+
+        // Created with the per-name sweep suppressed, so that what is under
+        // test is the resolution rule and not the trigger, which has its own
+        // test below.
+        prototype_installer::without_name_sweeps(
+            fn() => $this->make_manager_prototype('created_in_six', (int) SITEID)
+        );
+
+        $counts = (new question_migrator())->migrate();
+
+        $this->assertNotNull(
+            $DB->get_field('question_coderunner_options', 'prototypeid', ['questionid' => $question->id]),
+            'A question was left broken although a prototype of its name exists at site scope.'
+        );
+        $this->assertSame(0, $counts['broken']);
+    }
+
+    /**
+     * ...but not against another course's prototype of that name.
+     *
+     * A name is unique among one course's prototypes and all site prototypes
+     * together, so own course or site scope can hold at most one of the name
+     * and needs no tie-break. Another course's is a different matter: a
+     * question may be built on one, but only because an author chose it, and a
+     * name match is not a choice. The development site has the case -- two
+     * prototypes named `robot_turtle`, in courses 6 and 27, and two broken
+     * questions asking for that name in course 15 -- and nothing can say which
+     * of the two was meant.
+     */
+    public function test_another_courses_prototype_of_the_name_is_not_adopted(): void {
+        global $DB;
+
+        $question = $this->make_plain_question('owned_elsewhere');
+        $this->unmigrate($question);
+        $elsewhere = (int) $this->getDataGenerator()->create_course()->id;
+
+        prototype_installer::without_name_sweeps(
+            fn() => $this->make_manager_prototype('owned_elsewhere', $elsewhere)
+        );
+
+        $counts = (new question_migrator())->migrate();
+
+        $this->assertNull(
+            $DB->get_field('question_coderunner_options', 'prototypeid', ['questionid' => $question->id]),
+            'A question adopted a prototype from a course it has no relation to.'
+        );
+        $this->assertSame(1, $counts['broken']);
+    }
+
+    /**
+     * Creating a prototype repairs the questions that were waiting for its
+     * name, there and then.
+     *
+     * The author's half of it. Resolution happens once, when a question is
+     * saved, imported or swept, so nothing noticed when the thing a broken
+     * question was asking for finally appeared: the author installed the type
+     * the banner named and the question went on reporting *Missing or broken
+     * prototype*. Nothing here calls the migrator; creating the prototype is
+     * the whole of what the author does.
+     */
+    public function test_creating_a_prototype_repairs_the_questions_waiting_for_it(): void {
+        global $DB;
+
+        $question = $this->make_plain_question('wanted_name');
+        $this->unmigrate($question);
+
+        $prototype = $this->make_manager_prototype('wanted_name', (int) SITEID);
+
+        $this->assertEquals(
+            $prototype->id,
+            $DB->get_field('question_coderunner_options', 'prototypeid', ['questionid' => $question->id]),
+            'Creating the prototype a broken question asks for did not repair it.'
+        );
+    }
+
+    /**
+     * And so does renaming one onto the wanted name.
+     *
+     * The author's other route, and the one that mends a question whose
+     * recorded name is wrong: the type it should have is renamed, or a shim of
+     * the silly name is built on the right type. The old name is not revisited,
+     * because a question asking for it is still asking for something that no
+     * longer exists.
+     */
+    public function test_renaming_a_prototype_repairs_the_questions_waiting_for_it(): void {
+        global $DB;
+
+        $question = $this->make_plain_question('wanted_name');
+        $this->unmigrate($question);
+        $prototype = $this->make_manager_prototype('some_other_name', (int) SITEID);
+
+        (new prototype_repository())->rename($prototype, 'wanted_name');
+
+        $this->assertEquals(
+            $prototype->id,
+            $DB->get_field('question_coderunner_options', 'prototypeid', ['questionid' => $question->id]),
+            'Renaming a prototype onto the wanted name did not repair the questions waiting for it.'
+        );
+    }
+
+    /**
+     * Create a prototype in the manager, as an author does.
+     *
+     * @param string $name its name.
+     * @param int $courseid the scope it belongs to.
+     * @return prototype the prototype.
+     */
+    private function make_manager_prototype(string $name, int $courseid): prototype {
+        return (new prototype_repository())->create(
+            $name,
+            $courseid,
+            new \qtype_coderunner\v6\override_set(['template' => '{{ STUDENT_ANSWER }}'], $name),
+            null,
+            'A prototype created in CodeRunner 6.'
+        );
+    }
+
+    /**
      * Return a question's options row to the state CodeRunner 5 left it in.
      *
      * The question type records the prototype reference whenever a question is

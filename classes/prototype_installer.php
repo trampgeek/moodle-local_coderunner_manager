@@ -49,6 +49,28 @@ class prototype_installer {
     protected array $counts = [];
 
     /**
+     * The most questions a sweep will resolve inside an author's own save.
+     *
+     * Past it the adhoc task takes over. The work per question is small -- the
+     * batch writer sends five hundred rows in one UPDATE -- so this is not
+     * where the time goes on a reasonable site; what it guards against is the
+     * site in the middle of its first migration, where *every* question has a
+     * null prototype id and one of them could be a hundred thousand rows of
+     * the same name. Saving a prototype must not hang on that.
+     */
+    const MAX_INLINE_SWEEP = 1000;
+
+    /**
+     * @var bool True while prototypes are being created in bulk.
+     *
+     * An install or a snapshot creates prototypes by the hundred, and every
+     * question on the site is waiting for a prototype id at that point, so
+     * sweeping per name would do the same work hundreds of times over -- and
+     * the task sweeps once at the end anyway.
+     */
+    private static bool $bulkcreate = false;
+
+    /**
      * The namespace that built-in prototype uuids are generated under.
      *
      * Any fixed UUID serves; this one was generated once and must never change,
@@ -197,6 +219,72 @@ class prototype_installer {
     }
 
     /**
+     * Repair the questions that were waiting for a prototype of this name.
+     *
+     * Called when a prototype takes a name it did not have before, by being
+     * created or renamed -- the two things an author does. A course restore
+     * creates prototypes too and is deliberately not a caller: it is a bulk
+     * operation, and it already asks for a sweep of its own through
+     * {@see queue_migration()}, which is the case that method exists for.
+     *
+     * A question whose `coderunnertype` names a prototype that does not exist
+     * is broken and stays broken until something of that name appears, and
+     * until now nothing noticed when one did: the author created the type the
+     * question asked for and the question went on reporting *Missing or broken
+     * prototype*, because resolution happens once, at migration time. This is
+     * that notice.
+     *
+     * **Nothing happens unless some question is actually asking for the
+     * name**, which is the common case by a wide margin -- a new question type
+     * nobody has used yet -- and costs one indexed-ish existence check. A
+     * prototype save is a rare operation, so the check is cheap where it
+     * matters.
+     *
+     * The sweep runs here rather than being queued, so that the author who has
+     * just created the type sees their questions working on the next page
+     * rather than after cron. {@see MAX_INLINE_SWEEP} says when that is handed
+     * to the task instead.
+     *
+     * @param string $name the name the prototype now has.
+     */
+    public static function sweep_for_new_name(string $name): void {
+        global $DB;
+
+        if (self::$bulkcreate) {
+            return;
+        }
+
+        $waiting = 'prototypetype = 0 AND prototypeid IS NULL AND coderunnertype = :name';
+        $params = ['name' => $name];
+        if (!$DB->record_exists_select('question_coderunner_options', $waiting, $params)) {
+            return;
+        }
+
+        if ($DB->count_records_select('question_coderunner_options', $waiting, $params) > self::MAX_INLINE_SWEEP) {
+            self::queue_migration();
+            return;
+        }
+
+        (new question_migrator())->resolve_waiting_for($name);
+    }
+
+    /**
+     * Run something that creates prototypes in bulk, without sweeping per name.
+     *
+     * @param callable $create what creates them.
+     * @return mixed whatever it returns.
+     */
+    public static function without_name_sweeps(callable $create): mixed {
+        $was = self::$bulkcreate;
+        self::$bulkcreate = true;
+        try {
+            return $create();
+        } finally {
+            self::$bulkcreate = $was;
+        }
+    }
+
+    /**
      * @param prototype_repository|null $repo the repository to write through.
      */
     public function __construct(?prototype_repository $repo = null) {
@@ -278,6 +366,16 @@ class prototype_installer {
      * @return array the counts for this run.
      */
     public function install_builtins(): array {
+        return self::without_name_sweeps(fn() => $this->install_builtins_internal());
+    }
+
+    /**
+     * Install the built-ins, without the per-name sweep each creation would
+     * otherwise set off. {@see install_builtins()}.
+     *
+     * @return array the counts.
+     */
+    private function install_builtins_internal(): array {
         $this->reset_counts();
         $root = $this->repo->site_defaults() ?? $this->ensure_site_defaults();
 
@@ -354,6 +452,16 @@ class prototype_installer {
      * @return array the counts for this run.
      */
     public function snapshot_user_prototypes(): array {
+        return self::without_name_sweeps(fn() => $this->snapshot_user_prototypes_internal());
+    }
+
+    /**
+     * Snapshot the prototype questions, without the per-name sweep each
+     * creation would otherwise set off. {@see snapshot_user_prototypes()}.
+     *
+     * @return array the counts.
+     */
+    private function snapshot_user_prototypes_internal(): array {
         // Create-only, which is the difference between this and
         // install_builtins(). A built-in is maintained by CodeRunner, so a new
         // release updates it; a user prototype question is converted once and

@@ -87,6 +87,13 @@ class question_migrator {
     private bool $bulkuncache = false;
 
     /**
+     * @var string|null The one question type a targeted run considers.
+     *
+     * Set by {@see resolve_waiting_for()}, and null for an ordinary sweep.
+     */
+    private ?string $onlyname = null;
+
+    /**
      * What the last run did.
      *
      * @return array counts keyed by outcome.
@@ -128,11 +135,8 @@ class question_migrator {
         // run. That is cheap and it is the honest reading: nothing else
         // distinguishes a question waiting for its prototype from one that
         // will never have it.
-        $pending = 'overrides IS NULL OR prototypeid IS NULL';
-        $total = $DB->count_records_select(
-            self::OPTIONS,
-            'prototypetype = 0' . ($force ? '' : " AND ($pending)")
-        );
+        [$where, $params] = $this->rows_to_consider($force, '');
+        $total = $DB->count_records_select(self::OPTIONS, $where, $params);
         if ($total === 0) {
             return $this->counts;
         }
@@ -151,7 +155,7 @@ class question_migrator {
         // calls before the last batch could say so.
         $this->bulkuncache = question_cache::too_many($total);
 
-        $select = 'qco.prototypetype = 0' . ($force ? '' : " AND (qco.$pending)");
+        [$select, $params] = $this->rows_to_consider($force, 'qco');
         $rs = $DB->get_recordset_sql("
             SELECT qco.*, qc.contextid
               FROM {" . self::OPTIONS . "} qco
@@ -160,7 +164,7 @@ class question_migrator {
               JOIN {question_bank_entries} qbe ON qv.questionbankentryid = qbe.id
               JOIN {question_categories} qc ON qc.id = qbe.questioncategoryid
              WHERE $select
-          ORDER BY qco.id");
+          ORDER BY qco.id", $params);
 
         $batch = [];
         $bytes = 0;
@@ -196,6 +200,68 @@ class question_migrator {
         }
 
         return $this->counts;
+    }
+
+    /**
+     * Resolve the questions waiting for a prototype of the given name.
+     *
+     * The repair run. A question whose `coderunnertype` names a prototype that
+     * does not exist keeps that name and a null `prototypeid`, and nothing
+     * about it changes until something of that name appears; this is what runs
+     * when one does ({@see \local_coderunner_manager\prototype_installer::sweep_for_new_name()}).
+     *
+     * It is {@see migrate()} restricted to the rows that could possibly be
+     * repaired -- that one name, and only versions with no prototype -- rather
+     * than a second implementation of resolution, which would be a second
+     * thing to keep true. The restriction is what makes it safe to run inside
+     * an author's save: the work is bounded by how many questions ask for the
+     * name just created, not by the size of the bank.
+     *
+     * @param string $coderunnertype the name a prototype has just taken.
+     * @return array the counts for this run.
+     */
+    public function resolve_waiting_for(string $coderunnertype): array {
+        $this->onlyname = $coderunnertype;
+        try {
+            return $this->migrate();
+        } finally {
+            $this->onlyname = null;
+        }
+    }
+
+    /**
+     * The rows a run considers, as a WHERE fragment and its parameters.
+     *
+     * Written once because the count and the recordset have to agree: the
+     * count decides whether the whole question cache is purged at the end
+     * instead of each question as it is written, and a count taken over a
+     * different set than the run would answer for the wrong run.
+     *
+     * @param bool $force true to reconsider every converted question too.
+     * @param string $alias the table's alias in the caller's SQL, or '' when
+     *      it has none, as `count_records_select()` does not.
+     * @return array [the fragment, its parameters].
+     */
+    private function rows_to_consider(bool $force, string $alias): array {
+        $col = $alias === '' ? '' : $alias . '.';
+
+        if ($this->onlyname !== null) {
+            // A targeted run. Versions that already have a prototype are left
+            // alone whatever $force says: this run exists because a name
+            // appeared, and a question that resolved before did not resolve to
+            // the thing that has just been created.
+            return [
+                "{$col}prototypetype = 0 AND {$col}prototypeid IS NULL AND {$col}coderunnertype = :sweepname",
+                ['sweepname' => $this->onlyname],
+            ];
+        }
+
+        $where = "{$col}prototypetype = 0";
+        if (!$force) {
+            $where .= " AND ({$col}overrides IS NULL OR {$col}prototypeid IS NULL)";
+        }
+
+        return [$where, []];
     }
 
     /**
@@ -262,16 +328,54 @@ class question_migrator {
                 $visible[] = $candidate;
             }
         }
-        if (count($visible) !== 1) {
-            // None, or more than one: exactly what breaks the question today.
+        if (count($visible) > 1) {
+            // More than one of that name is visible, which is what breaks the
+            // question under CodeRunner 5 too. Nothing here can choose between
+            // them, and guessing would silently give the question a different
+            // question type from the one it ran on.
             return null;
         }
 
-        $prototypescope = $this->course_of_context((int) $visible[0]->contextid);
-        if ($prototypescope === null) {
-            return null;
+        if ($visible) {
+            $prototypescope = $this->course_of_context((int) $visible[0]->contextid);
+            $resolved = $prototypescope === null
+                ? null
+                : ($this->managerbyname[$row->coderunnertype][$prototypescope] ?? null);
+            if ($resolved !== null) {
+                return $resolved;
+            }
         }
-        return $this->managerbyname[$row->coderunnertype][$prototypescope] ?? null;
+
+        // **No prototype question of that name, or one the snapshot did not
+        // take.** CodeRunner 6 has no way to create a prototype question --
+        // they went on 28 November -- so on a site already upgraded, the only
+        // thing an author can do about a question asking for a type that does
+        // not exist is to create a prototype of that name in the manager.
+        // Without this, the sweep could not see it: the lookup above is for
+        // CodeRunner 5 prototype *questions*, and there is none. Every one of
+        // the development site's broken questions was in that state, and so
+        // was coderunner.org.nz's.
+        //
+        // The second case is a prototype question the snapshot skipped,
+        // which means `prototypetype = 1`: a built-in of some ancient release
+        // that this one no longer ships, left in the bank forever because
+        // nothing deletes it. `snapshot_user_prototypes()` takes only
+        // `prototypetype = 2`, so the name resolved to a question and then to
+        // nothing. coderunner.org.nz's `python3_pylint_prog` questions were
+        // candidates for this: the pylint types were built-ins in CodeRunner 2
+        // and were moved out to the sample file later.
+        //
+        // The rule is the manager's own, and the one
+        // `prototype_repository::find_by_name_for_course()` is documented for
+        // -- "the lookup the question type uses when it has only a name to go
+        // on". A name is unique among a course's prototypes and all site
+        // prototypes together, so own course or site scope is at most one
+        // prototype and needs no tie-break. Another course's prototype of that
+        // name is **not** taken: a question may be built on one, but only by
+        // an author who chose it, never by a name match.
+        return $this->managerbyname[$row->coderunnertype][$courseid]
+            ?? $this->managerbyname[$row->coderunnertype][(int) SITEID]
+            ?? null;
     }
 
     /**
