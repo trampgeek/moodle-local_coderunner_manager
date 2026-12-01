@@ -393,6 +393,50 @@ final class backup_restore_test extends \advanced_testcase {
     }
 
     /**
+     * The chain query names `backup_ids_temp` once, whatever the chain depth.
+     *
+     * **A test of the SQL text, because the database here cannot fail on it.**
+     * `backup_ids_temp` is a temporary table, and MySQL's rule is that one
+     * cannot be opened twice in a single statement: "Can't reopen table".
+     * The query is a union of one term per chain level, so a test written into
+     * each term named the table nine times, and every backup of a course
+     * holding a CodeRunner question died -- reported from coderunner.org.nz,
+     * where deleting an activity failed because the recycle bin backs it up
+     * first.
+     *
+     * It passed every suite run here because MariaDB 11.8 has lifted the
+     * restriction: the nine-reference form was measured running happily on
+     * this machine while failing on the author's server. So no backup this
+     * suite performs can catch a regression, and counting the occurrences is
+     * what is left.
+     */
+    public function test_the_chain_query_opens_the_temp_table_once(): void {
+        global $CFG;
+
+        // Backup plugin classes are loaded by the backup machinery when it
+        // walks the plugins, not by Moodle's class loader, so a test that
+        // reaches one directly has to require it.
+        require_once($CFG->dirroot
+            . '/local/coderunner_manager/backup/moodle2/backup_local_coderunner_manager_plugin.class.php');
+
+        // Built without its constructor, which wants a live backup step to ask
+        // for its task. chain_sql() reads nothing from the instance: it builds
+        // a string from the class's own constants.
+        $plugin = (new \ReflectionClass(\backup_local_coderunner_manager_plugin::class))
+            ->newInstanceWithoutConstructor();
+        $sql = (new \ReflectionMethod($plugin, 'chain_sql'))->invoke($plugin);
+
+        $this->assertSame(
+            1,
+            substr_count($sql, '{backup_ids_temp}'),
+            'The chain query names the temporary table more than once, which MySQL refuses.'
+        );
+        // The filter has to survive, not merely be moved out of sight.
+        $this->assertStringContainsString('NOT EXISTS', $sql);
+        $this->assertStringContainsString('bi.itemid = chain.id', $sql);
+    }
+
+    /**
      * A quiz-only backup carries the prototypes its questions need.
      *
      * The case the question point exists for most of all: `TYPE_1ACTIVITY` has

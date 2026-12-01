@@ -268,24 +268,38 @@ class backup_local_coderunner_manager_plugin extends backup_local_plugin {
                 . "\n              $joins"
                 . "\n        WHERE o.questionid = :questionid$depth"
                 . "\n          AND p$depth.builtin = 0"
-                . "\n          AND p$depth.issitedefaults = 0"
-                . "\n          AND NOT EXISTS (SELECT 1 FROM {backup_ids_temp} bi"
-                . "\n                           WHERE bi.backupid = :backupid$depth"
-                . "\n                             AND bi.itemname = :itemname$depth"
-                . "\n                             AND bi.itemid = p$depth.id)";
+                . "\n          AND p$depth.issitedefaults = 0";
         }
 
+        // **The already-written test is outside the union, and has to be.**
+        // `backup_ids_temp` is a *temporary* table, and MySQL cannot open one
+        // twice in a single statement -- "Can't reopen table: 'bi'". With the
+        // test inside each term the statement named it nine times, so every
+        // backup of a course holding a CodeRunner question died on it, which
+        // is what coderunner.org.nz met when deleting an activity: the recycle
+        // bin backs the activity up first. Newer servers have lifted the
+        // restriction -- MariaDB 11.8 runs the nine-reference form happily,
+        // which is why the suite never saw this -- so the single reference is
+        // not optional tidiness. One occurrence is what the rule allows.
         return "SELECT * FROM (\n" . implode("\n   UNION ALL\n", $terms)
-            . "\n) chain ORDER BY chaindepth DESC";
+            . "\n) chain"
+            . "\n WHERE NOT EXISTS (SELECT 1 FROM {backup_ids_temp} bi"
+            . "\n                    WHERE bi.backupid = :backupid"
+            . "\n                      AND bi.itemname = :itemname"
+            . "\n                      AND bi.itemid = chain.id)"
+            . "\n ORDER BY chaindepth DESC";
     }
 
     /**
      * The parameters {@see chain_sql()} wants, one set per UNION term.
      *
      * A named parameter may not be reused in one statement portably, so each
-     * term carries its own copy under a numbered name. The question id and the
-     * backup id are resolved per occurrence by the structure processor;
-     * `sqlparam` is how a literal is passed instead of an element reference.
+     * term's question id carries its own copy under a numbered name. The
+     * backup id and the item name are single, because the test that uses them
+     * is asked once outside the union -- see {@see chain_sql()} for why it has
+     * to be. The question id and the backup id are resolved per occurrence by
+     * the structure processor; `sqlparam` is how a literal is passed instead
+     * of an element reference.
      *
      * @return array the parameters.
      */
@@ -293,11 +307,14 @@ class backup_local_coderunner_manager_plugin extends backup_local_plugin {
         $params = [];
         for ($depth = 0; $depth <= self::MAX_CHAIN_DEPTH; $depth++) {
             $params["questionid$depth"] = backup::VAR_PARENTID;
-            $params["backupid$depth"] = backup::VAR_BACKUPID;
-            $params["itemname$depth"] = [
-                'sqlparam' => \local_coderunner_manager\prototype_repository::BACKUP_ITEM,
-            ];
         }
+        // One of each, because the test they belong to is asked once, outside
+        // the union. See chain_sql().
+        $params['backupid'] = backup::VAR_BACKUPID;
+        $params['itemname'] = [
+            'sqlparam' => \local_coderunner_manager\prototype_repository::BACKUP_ITEM,
+        ];
+
         return $params;
     }
 
