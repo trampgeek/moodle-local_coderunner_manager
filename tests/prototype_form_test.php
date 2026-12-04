@@ -802,4 +802,87 @@ final class prototype_form_test extends \advanced_testcase {
             'filename' => $filename,
         ], $content);
     }
+
+    /**
+     * Whether a section's heading is drawn expanded.
+     *
+     * Read from the form's own collapsible register, where `setExpanded()`
+     * records it -- `false` against a heading meaning not collapsed. The
+     * defaults core applies to headings nothing has spoken for are settled
+     * during rendering, so a heading absent from the register is one this form
+     * never decided about, and the test says so rather than guessing.
+     *
+     * @param \MoodleQuickForm $mform the form.
+     * @param string $header the heading's element name.
+     * @return bool true if it starts expanded.
+     */
+    private function section_is_expanded(\MoodleQuickForm $mform, string $header): bool {
+        $this->assertArrayHasKey(
+            $header,
+            $mform->_collapsibleElements,
+            "The form set no expanded state for '{$header}'."
+        );
+        return $mform->_collapsibleElements[$header] === false;
+    }
+
+    /**
+     * A section this prototype changes something in starts expanded, and one
+     * it does not starts closed.
+     *
+     * The author's request of 3 December, and the same rule the question form
+     * follows, so the two forms cannot disagree about a prototype's settings
+     * while showing the same component.
+     */
+    public function test_a_section_with_a_change_in_it_starts_open(): void {
+        $parent = $this->repo->create(
+            'offers_everything',
+            SITEID,
+            new override_set(['showstdin' => 1, 'showtestextra' => 1], 'offers_everything')
+        );
+        $child = $this->repo->create(
+            'offers_less',
+            SITEID,
+            new override_set(['showstdin' => 0, 'showtestextra' => 0], 'offers_less'),
+            $parent->id
+        );
+
+        $mform = $this->quickform($this->build_form($child));
+
+        $this->assertTrue(
+            $this->section_is_expanded($mform, settings_form::section_header(form_section::TESTCASEFIELDS)),
+            'The section whose heading carries the count opens with it.'
+        );
+        $this->assertFalse(
+            $this->section_is_expanded($mform, settings_form::section_header(form_section::SANDBOX)),
+            'A section this prototype says nothing in stays closed.'
+        );
+    }
+
+    /**
+     * An override restating what the parent supplies does not open its
+     * section.
+     *
+     * A redundant copy changes nothing, which is the rule the headings count
+     * by, so it cannot be the rule the headings open by.
+     */
+    public function test_a_redundant_override_does_not_open_its_section(): void {
+        $parent = $this->repo->create(
+            'offers_stdin',
+            SITEID,
+            new override_set(['showstdin' => 1], 'offers_stdin')
+        );
+        $child = $this->repo->create(
+            'says_the_same',
+            SITEID,
+            new override_set(['showstdin' => 1], 'says_the_same'),
+            $parent->id
+        );
+
+        $mform = $this->quickform($this->build_form($child));
+
+        $this->assertFalse(
+            $this->section_is_expanded($mform, settings_form::section_header(form_section::TESTCASEFIELDS)),
+            'The child says exactly what its parent does, so it changes nothing.'
+        );
+    }
 }

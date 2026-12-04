@@ -229,6 +229,16 @@ class prototype_form extends \moodleform {
                 $header,
                 settings_form::section_label($section, $own, $inherited)
             );
+            // Open if this prototype changes anything in it, so that a change
+            // is not behind a closed heading (author's request, 3 December).
+            // The question form opens its sections on the same rule; see
+            // `qtype_coderunner_edit_form::section_is_open()` for the
+            // measurement behind it. Not `$ignoreuserstate`, so a section the
+            // author closes stays closed when the form is rebuilt.
+            $mform->setExpanded(
+                $header,
+                settings_form::changed_count($section, $own, $inherited) > 0
+            );
             settings_form::add_section($mform, $section, $inherited, $own, $language);
         }
 
@@ -360,6 +370,8 @@ class prototype_form extends \moodleform {
         }
 
         $mform->addElement('header', settings_form::section_header(form_section::FILES), $label);
+        // Open when the heading has a count on it, as every other section is.
+        $mform->setExpanded(settings_form::section_header(form_section::FILES), $changed > 0);
 
         $mform->addElement(
             'filemanager',
