@@ -82,21 +82,27 @@ class install_prototypes extends \core\task\adhoc_task {
 
         if (!class_exists(\qtype_coderunner\v6\field_registry::class)) {
             // A CodeRunner 5 question type is installed beneath a CodeRunner 6
-            // manager. `version.php` declares a dependency that should have
-            // stopped the install, but that can only compare version numbers
-            // and both CodeRunner lines number by date, so it holds only while
-            // Version6's number stays ahead of master's. This is the check that
-            // does not depend on that.
-            //
-            // It throws rather than returning quietly, because a manager that
-            // silently installs nothing leaves a site whose questions have no
-            // prototypes and no explanation. Under cron that is right: the task
-            // runner catches it, records the failure and logs the message.
-            // Under a Behat site install it is not -- core's drain loop in
-            // `behat_util::install_site()` has no try, so the adhoc task's lock
-            // goes unreleased and its destructor throws over the top of this --
-            // but the dependency above is what keeps that combination from
-            // being installed in the first place.
+            // manager. `version.php` declares a dependency on the question type
+            // for this, but that is not enough on its own twice over: it can
+            // only compare version numbers, and both CodeRunner lines number by
+            // date, so it discriminates only while Version6 stays ahead; and
+            // core checks `$plugin->dependencies` from `admin/index.php` alone,
+            // so a CLI install -- which is what a Behat site install and every
+            // CI runner is -- never looks at it. This is the check that holds
+            // in those cases.
+            $message = get_string('needscoderunner6', 'local_coderunner_manager');
+
+            // Said before it is thrown, and that order is the point. Core's
+            // drain loop in `behat_util::install_site()` calls `execute()` and
+            // `adhoc_task_complete()` with no try, so a task that throws leaves
+            // its adhoc lock unreleased and `lock::__destruct()` throws a
+            // coding error over the top of this one; the run then reports "A
+            // lock was created but not released", names core's task manager,
+            // and says nothing whatever about CodeRunner. Two sittings went
+            // into reading that as a locking fault. Printing first means the
+            // real reason is on screen immediately above the noise even when
+            // the exception itself is swallowed.
+            mtrace('CodeRunner prototype manager: ' . $message);
             throw new \moodle_exception('needscoderunner6', 'local_coderunner_manager');
         }
 

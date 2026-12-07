@@ -35,11 +35,16 @@ $plugin->requires = 2025041400; // Moodle 5.0.0 or later.
 // unreleased adhoc-task lock's destructor throws over the top of it and the
 // real error is never printed. That cost an afternoon on 5 December.
 //
-// A version number is the only thing `dependencies` can compare, and both
-// CodeRunner lines number by date, so this pin discriminates only while
-// Version6's number stays ahead of master's. It is a gate against the common
-// accident, not a guarantee; `install_prototypes` checks for the class itself,
-// which is what holds if a 5.x release ever numbers past this.
+// This catches the accident that matters -- a site administrator adding the
+// manager to a CodeRunner 5 site through the web interface -- and nothing else,
+// so it is a courtesy rather than a guarantee. Core enforces
+// `$plugin->dependencies` from `admin/index.php` only, by way of
+// `core_plugin_manager::all_plugins_ok()`, so a CLI install never consults it:
+// a Behat site install and every CI runner go straight past this. And a version
+// number is the only thing it can compare, while both CodeRunner lines number
+// by date, so it discriminates only while Version6 stays ahead of master.
+// `install_prototypes` checks for the class itself, which is what holds in
+// those cases.
 $plugin->dependencies = [
     'qtype_coderunner' => 2026120700,
 ];
