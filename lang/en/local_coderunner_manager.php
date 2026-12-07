@@ -26,6 +26,7 @@ defined('MOODLE_INTERNAL') || die();
 
 $string['builtinsmissing'] = 'The built-in prototype definitions could not be found at {$a}.';
 $string['builtinsunreadable'] = 'The built-in prototype definitions at {$a} could not be parsed.';
+$string['needscoderunner6'] = 'The CodeRunner prototype manager is part of CodeRunner 6 and needs the CodeRunner 6 question type, but the installed qtype_coderunner is an earlier release. No prototypes have been installed. Upgrade qtype_coderunner, or uninstall local_coderunner_manager.';
 $string['cannotdeletesitedefaults'] = 'The Site defaults prototype sits at the root of every prototype chain and cannot be deleted.';
 $string['cyclicparent'] = 'Prototype "{$a->name}" cannot have "{$a->parent}" as its parent, because that would form a cycle.';
 $string['nameinuse'] = 'The prototype name "{$a}" is already used by another prototype visible from this course.';
