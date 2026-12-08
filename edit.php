@@ -55,7 +55,27 @@ $diff = optional_param('diff', 0, PARAM_INT);
 $allversions = optional_param('allversions', 0, PARAM_BOOL);
 
 $repo = new prototype_repository();
-$prototype = $id ? $repo->get_or_fail($id) : null;
+
+// Not get_or_fail(): a link that has outlived its prototype is an ordinary
+// thing to find at the end of an old bookmark, or after deleting one and going
+// back. Thrown, it raised a moodle_exception with no link, and
+// get_exception_info() fills an empty one in with get_local_referer() -- which
+// on a page reached from itself is that same page, so the error page's Continue
+// button returned to the error for ever. The library is somewhere that always
+// exists. It has to happen here rather than after the capability checks below,
+// because those are made against the course the prototype itself belongs to.
+$prototype = $id ? $repo->get($id) : null;
+if ($id && $prototype === null) {
+    redirect(
+        new moodle_url(
+            '/local/coderunner_manager/index.php',
+            $courseid ? ['courseid' => $courseid] : []
+        ),
+        get_string('prototypenotfound', 'local_coderunner_manager', $id),
+        null,
+        \core\output\notification::NOTIFY_ERROR
+    );
+}
 if ($prototype) {
     $courseid = $prototype->courseid;
 }

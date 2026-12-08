@@ -37,7 +37,6 @@ $id = required_param('id', PARAM_INT);
 $courseid = optional_param('courseid', 0, PARAM_INT);
 
 $repo = new prototype_repository();
-$prototype = $repo->get_or_fail($id);
 
 require_login($courseid ?: null);
 $context = $courseid ? context_course::instance($courseid) : context_system::instance();
@@ -46,6 +45,19 @@ require_capability('qtype/coderunner:management', $context);
 $scope = $courseid ? ['courseid' => $courseid] : [];
 $url = new moodle_url('/local/coderunner_manager/usage.php', ['id' => $id] + $scope);
 $listurl = new moodle_url('/local/coderunner_manager/index.php', $scope);
+
+// A link that has outlived its prototype; see questions.php for why this is a
+// redirect rather than a thrown exception.
+$prototype = $repo->get($id);
+if ($prototype === null) {
+    redirect(
+        $listurl,
+        get_string('prototypenotfound', 'local_coderunner_manager', $id),
+        null,
+        \core\output\notification::NOTIFY_ERROR
+    );
+}
+
 $title = get_string('usageof', 'local_coderunner_manager', $prototype->name);
 
 $PAGE->set_url($url);

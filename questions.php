@@ -36,7 +36,6 @@ $incourse = required_param('incourse', PARAM_INT);
 $courseid = optional_param('courseid', 0, PARAM_INT);
 
 $repo = new prototype_repository();
-$prototype = $repo->get_or_fail($id);
 
 require_login($courseid ?: null);
 $context = $courseid ? context_course::instance($courseid) : context_system::instance();
@@ -58,6 +57,25 @@ $scope = $courseid ? ['courseid' => $courseid] : [];
 $url = new moodle_url('/local/coderunner_manager/questions.php', ['id' => $id, 'incourse' => $incourse] + $scope);
 $listurl = new moodle_url('/local/coderunner_manager/index.php', $scope);
 $usageurl = new moodle_url('/local/coderunner_manager/usage.php', ['id' => $id] + $scope);
+
+// A link that has outlived its prototype: a bookmark, or the back button after
+// deleting it. Sent back to the library rather than thrown, for two reasons.
+// get_or_fail() raises a moodle_exception with no link, and get_exception_info()
+// fills an empty one in with get_local_referer() -- which on a page reached from
+// itself is that same page, so the error page's Continue button returned to the
+// error for ever. And a prototype that has been deleted is an ordinary thing to
+// find at the end of an old link, which deserves a message rather than an error
+// page. The lookup is after the capability checks so that an id cannot be probed
+// for existence by someone with no business here.
+$prototype = $repo->get($id);
+if ($prototype === null) {
+    redirect(
+        $listurl,
+        get_string('prototypenotfound', 'local_coderunner_manager', $id),
+        null,
+        \core\output\notification::NOTIFY_ERROR
+    );
+}
 
 $where = $incourse
     ? format_string($DB->get_field('course', 'shortname', ['id' => $incourse]))

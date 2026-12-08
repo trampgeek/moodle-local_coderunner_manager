@@ -58,7 +58,20 @@ $repo = new prototype_repository();
 // history instead, by restoring an earlier version.
 $deleteid = optional_param('delete', 0, PARAM_INT);
 if ($deleteid) {
-    $doomed = $repo->get_or_fail($deleteid);
+    // Not get_or_fail(): a second press of Delete, or the back button onto a
+    // page listing a prototype someone else has since removed, is an ordinary
+    // race rather than an error. The other refusals below already carry $url as
+    // their continue link; a thrown "not found" carried none, and an empty one
+    // is filled in with get_local_referer(), which loops on a stale page.
+    $doomed = $repo->get($deleteid);
+    if ($doomed === null) {
+        redirect(
+            $url,
+            get_string('prototypenotfound', 'local_coderunner_manager', $deleteid),
+            null,
+            \core\output\notification::NOTIFY_ERROR
+        );
+    }
 
     // The capability is checked again here, against the prototype's own scope
     // rather than the page's: this listing shows a course the site prototypes
