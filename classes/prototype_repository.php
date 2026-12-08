@@ -1779,14 +1779,26 @@ class prototype_repository {
      * @param int $prototypeid the prototype a question uses.
      * @param override_set|null $questionoverrides the question's own overrides,
      *      appended as the last layer when given.
+     * @param prototype_version[] $versionoverrides a version to read in place
+     *      of a prototype's current one, keyed by prototype id. This is the
+     *      single point at which a chain decides which version of a layer it
+     *      reads, so it is the whole of what *test with drafts* needs: nothing
+     *      is written, and a caller resolving this way sees what a question
+     *      would get if the draft were published. The default is every layer's
+     *      published version, which is the only thing a question itself ever
+     *      resolves against.
      * @return prototype_chain the chain, root first.
      * @throws \moodle_exception if a prototype in the chain does not exist.
      * @throws \coding_exception if the stored parent links form a cycle.
      */
-    public function chain_for(int $prototypeid, ?override_set $questionoverrides = null): prototype_chain {
+    public function chain_for(
+        int $prototypeid,
+        ?override_set $questionoverrides = null,
+        array $versionoverrides = []
+    ): prototype_chain {
         $layers = [];
         foreach ($this->chain_prototypes($prototypeid) as $prototype) {
-            $version = $prototype->currentversion;
+            $version = $versionoverrides[$prototype->id] ?? $prototype->currentversion;
             $layers[] = new override_set(
                 $version === null ? [] : $version->overrides->to_array(),
                 $this->layer_label($prototype)

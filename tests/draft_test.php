@@ -192,6 +192,50 @@ final class draft_test extends \advanced_testcase {
     }
 
     /**
+     * A caller may ask a chain to read a draft in place of the published
+     * version, which is what testing questions against a draft rests on.
+     *
+     * Nothing is written and nothing else is affected: the same chain resolved
+     * without the override in the same request still gives the published value.
+     */
+    public function test_a_chain_can_be_asked_to_read_a_draft(): void {
+        $prototype = $this->repo->save_draft($this->published(), new override_set(['template' => 'DRAFT'], 'p'));
+
+        $withdraft = $this->repo->chain_for(
+            $prototype->id,
+            null,
+            [$prototype->id => $prototype->draftversion]
+        );
+
+        $this->assertSame('DRAFT', $withdraft->resolve()->get('template'));
+        $this->assertSame(
+            'PUBLISHED',
+            $this->repo->chain_for($prototype->id)->resolve()->get('template'),
+            'Asking for the draft once changed what everything else resolves to.'
+        );
+    }
+
+    /**
+     * An override names one prototype, so an ancestor's draft is read only
+     * when it is the ancestor that is asked for.
+     */
+    public function test_a_draft_override_applies_only_to_the_prototype_named(): void {
+        $parent = $this->repo->save_draft(
+            $this->repo->create('parent', SITEID, new override_set(['template' => 'PARENT'], 'parent')),
+            new override_set(['template' => 'PARENTDRAFT'], 'parent')
+        );
+        $child = $this->repo->create('child', SITEID, new override_set([], 'child'), $parent->id);
+
+        $this->assertSame('PARENT', $this->repo->chain_for($child->id)->resolve()->get('template'));
+        $this->assertSame(
+            'PARENTDRAFT',
+            $this->repo->chain_for($child->id, null, [$parent->id => $parent->draftversion])
+                ->resolve()->get('template'),
+            'A child did not inherit through its parent\'s draft when asked to.'
+        );
+    }
+
+    /**
      * The history offers no way into an earlier version while a draft is
      * outstanding, because the editor holds one version at a time.
      *
