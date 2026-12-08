@@ -290,20 +290,38 @@ if (!$readonly && ($data = $form->get_data())) {
             );
         }
 
-        $save = $asdraft ? 'save_draft' : 'save_new_version';
         if ($differences) {
-            $repo->$save(
-                $prototype,
-                // A split leaves the stock copy as the parent, which the form
-                // did not know about when it was built.
-                $overrides,
-                $splitinto ?? $newparent,
-                $data->summary,
-                $documentation,
-                $data->commitmessage,
-                $submittedfiles,
-                $documentationformat
-            );
+            // Spelt out rather than dispatched through a variable method name,
+            // because the two are no longer the same call: a new version
+            // consumes the draft the author has been editing, and a draft save
+            // replaces it. Only the editor passes $replacedraft; see
+            // prototype_repository::save_new_version().
+            if ($asdraft) {
+                $repo->save_draft(
+                    $prototype,
+                    // A split leaves the stock copy as the parent, which the
+                    // form did not know about when it was built.
+                    $overrides,
+                    $splitinto ?? $newparent,
+                    $data->summary,
+                    $documentation,
+                    $data->commitmessage,
+                    $submittedfiles,
+                    $documentationformat
+                );
+            } else {
+                $repo->save_new_version(
+                    $prototype,
+                    $overrides,
+                    $splitinto ?? $newparent,
+                    $data->summary,
+                    $documentation,
+                    $data->commitmessage,
+                    $submittedfiles,
+                    $documentationformat,
+                    true
+                );
+            }
         }
     } else {
         $repo->create(

@@ -1240,6 +1240,19 @@ class prototype_repository {
      * @param \stored_file[]|null $files the support files for the new version.
      *      Null carries the previous version's files forward, which is what an
      *      edit that does not touch the files should do.
+     * @param int $documentationformat the format of the documentation.
+     * @param bool $replacedraft whether an unpublished draft is consumed by
+     *      this save. True for the editor, where the author has been editing
+     *      the draft and chose *Save as new version* over *Save as draft*, so
+     *      the draft is this content and leaving it behind would strand a
+     *      version older than the one just published -- which reverts the
+     *      prototype if published, and hides the earlier versions from the
+     *      editor because the history offers no way in while a draft exists.
+     *      False for the callers that write a version on an author's behalf
+     *      without touching what they were drafting: the installer updating a
+     *      built-in a site admin may be part way through editing, and
+     *      redundant_files::drop_redundant(), whose new version differs only
+     *      in its file set and leaves a draft perfectly publishable.
      * @return prototype the prototype, with its new current version.
      * @throws \moodle_exception if the parent would form a cycle or does not exist.
      */
@@ -1251,8 +1264,20 @@ class prototype_repository {
         string $documentation = '',
         string $commitmessage = '',
         ?array $files = null,
-        int $documentationformat = FORMAT_HTML
+        int $documentationformat = FORMAT_HTML,
+        bool $replacedraft = false
     ): prototype {
+        global $DB;
+
+        $transaction = $DB->start_delegated_transaction();
+
+        if ($replacedraft) {
+            // In the same transaction as the save, so a save that fails does
+            // not take the draft with it.
+            $this->discard_draft_inside_transaction($prototype);
+            $prototype = $this->get_or_fail($prototype->id);
+        }
+
         $saved = $this->save_version_inside_transaction(
             $prototype,
             $overrides,
@@ -1263,6 +1288,8 @@ class prototype_repository {
             $files,
             $documentationformat
         );
+
+        $transaction->allow_commit();
 
         // The new version is now what everything resolves against, so every
         // question below is holding a resolution of the old one. Purged after

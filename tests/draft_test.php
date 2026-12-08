@@ -137,4 +137,57 @@ final class draft_test extends \advanced_testcase {
         $this->assertFalse($this->repo->discard_draft($prototype)->has_draft());
         $this->assertSame('PUBLISHED', $this->repo->chain_for($prototype->id)->resolve()->get('template'));
     }
+
+    /**
+     * The editor's *Save as new version* consumes the draft it was editing.
+     *
+     * Without this the draft pointer survived the save, and the prototype was
+     * left advertising an unpublished draft older than its published version:
+     * the banner offered to publish a reversion, the editor reopened on the
+     * stale draft rather than on what had just been saved, and the history
+     * refuses to open any earlier version while a draft exists.
+     */
+    public function test_saving_a_new_version_consumes_the_draft(): void {
+        $prototype = $this->repo->save_draft($this->published(), new override_set(['template' => 'DRAFT'], 'p'));
+
+        $saved = $this->repo->save_new_version(
+            $prototype,
+            new override_set(['template' => 'FINISHED'], 'p'),
+            null,
+            '',
+            '',
+            '',
+            null,
+            FORMAT_HTML,
+            true
+        );
+
+        $this->assertFalse($saved->has_draft(), 'The draft outlived the version that replaced it.');
+        $this->assertSame('FINISHED', $saved->currentversion->overrides->get('template'));
+        $this->assertSame('FINISHED', $this->repo->chain_for($prototype->id)->resolve()->get('template'));
+        $this->assertCount(
+            2,
+            $this->repo->history($prototype->id),
+            'The consumed draft stayed in the history, which would offer a reversion to read.'
+        );
+    }
+
+    /**
+     * A caller that writes a version on the author's behalf leaves the draft
+     * alone, which is the default.
+     *
+     * The installer updating a built-in that a site admin is part way through
+     * editing, and redundant_files::drop_redundant(), are both in this case:
+     * neither is the author choosing between the two save buttons, and a draft
+     * whose overrides they did not touch is still worth publishing.
+     */
+    public function test_a_version_saved_for_the_author_leaves_the_draft(): void {
+        $prototype = $this->repo->save_draft($this->published(), new override_set(['template' => 'DRAFT'], 'p'));
+
+        $saved = $this->repo->save_new_version($prototype, new override_set(['template' => 'ELSEWHERE'], 'p'));
+
+        $this->assertTrue($saved->has_draft(), 'The draft was discarded by a caller that did not ask.');
+        $this->assertSame('DRAFT', $saved->draftversion->overrides->get('template'));
+        $this->assertSame('ELSEWHERE', $this->repo->chain_for($prototype->id)->resolve()->get('template'));
+    }
 }
