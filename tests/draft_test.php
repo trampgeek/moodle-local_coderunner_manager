@@ -192,6 +192,26 @@ final class draft_test extends \advanced_testcase {
     }
 
     /**
+     * The site's drafts come back keyed by prototype id, shaped for
+     * chain_for()'s override map, and a prototype without one is absent.
+     */
+    public function test_the_sites_drafts_are_listed_by_prototype(): void {
+        $drafted = $this->repo->save_draft($this->published(), new override_set(['template' => 'DRAFT'], 'p'));
+        $clean = $this->repo->create('q', SITEID, new override_set(['template' => 'CLEAN'], 'q'));
+
+        $drafts = $this->repo->drafts_by_prototype();
+
+        $this->assertArrayHasKey($drafted->id, $drafts);
+        $this->assertArrayNotHasKey($clean->id, $drafts);
+        $this->assertSame('DRAFT', $drafts[$drafted->id]->overrides->get('template'));
+        $this->assertSame(
+            'DRAFT',
+            $this->repo->chain_for($drafted->id, null, $drafts)->resolve()->get('template'),
+            'The map did not fit chain_for(), which is the only reason it has this shape.'
+        );
+    }
+
+    /**
      * A caller may ask a chain to read a draft in place of the published
      * version, which is what testing questions against a draft rests on.
      *

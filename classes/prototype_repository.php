@@ -632,6 +632,36 @@ class prototype_repository {
     }
 
     /**
+     * Every unpublished draft on the site, keyed by its prototype's id.
+     *
+     * Shaped for {@see chain_for()}'s version overrides, so that a caller which
+     * wants to resolve against drafts asks for this once and passes it to every
+     * question it resolves, rather than asking per prototype. An empty array
+     * when nothing is drafted, which makes resolving with it identical to
+     * resolving without.
+     *
+     * Deliberately the whole site rather than one prototype: *test with drafts*
+     * is a question about every draft an author has outstanding, and a question
+     * inherits along a chain whose ancestors may be drafted too. Narrowing it to
+     * one prototype would silently leave an ancestor's draft out.
+     *
+     * @return prototype_version[] the draft of each prototype that has one.
+     */
+    public function drafts_by_prototype(): array {
+        global $DB;
+
+        $drafts = [];
+        $records = $DB->get_records_select(self::PROTOTYPES, 'draftversionid IS NOT NULL');
+        foreach ($records as $record) {
+            $draft = $this->draft_version_of($record);
+            if ($draft !== null) {
+                $drafts[(int) $record->id] = $draft;
+            }
+        }
+        return $drafts;
+    }
+
+    /**
      * Save an edit without publishing it.
      *
      * A draft is an ordinary version that nothing resolves against yet: the
