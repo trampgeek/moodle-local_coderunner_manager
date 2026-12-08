@@ -408,18 +408,32 @@ if ($prototype && $prototype->has_draft()) {
     $affected = array_sum(array_column($repo->dependants_by_course($prototype->id), 'questions'));
 
     echo $OUTPUT->notification(
-        get_string('draftwaiting', 'local_coderunner_manager', $affected) . ' ' .
-        html_writer::link(
-            new moodle_url($url, ['publish' => 1, 'sesskey' => sesskey()]),
-            get_string('publishdraft', 'local_coderunner_manager'),
-            ['class' => 'btn btn-primary btn-sm ms-2']
-        ) . ' ' .
-        html_writer::link(
-            new moodle_url($url, ['discard' => 1, 'sesskey' => sesskey()]),
-            get_string('discarddraft', 'local_coderunner_manager'),
-            ['class' => 'btn btn-secondary btn-sm']
-        ),
+        get_string('draftwaiting', 'local_coderunner_manager', $affected),
         'notifywarning'
+    );
+
+    // The two actions sit below the notification rather than inside it. Boost
+    // colours a link within an `.alert` to the alert's own dark text, which
+    // beat btn-primary's white and left black lettering on a dark blue button.
+    // Outside the alert nothing competes, and single_button() is what the rest
+    // of Moodle uses for an action of this kind: it renders a real button
+    // through core's own template, so the styling follows the theme instead of
+    // being spelt out here, and it posts with a sesskey -- which suits an
+    // action that changes stored data better than the GET link it replaces.
+    // require_sesskey() above already demanded one.
+    echo html_writer::div(
+        $OUTPUT->render(new \core\output\single_button(
+            new moodle_url($url, ['publish' => 1]),
+            get_string('publishdraft', 'local_coderunner_manager'),
+            'post',
+            \core\output\single_button::BUTTON_PRIMARY
+        )) .
+        $OUTPUT->render(new \core\output\single_button(
+            new moodle_url($url, ['discard' => 1]),
+            get_string('discarddraft', 'local_coderunner_manager'),
+            'post'
+        )),
+        'd-flex flex-wrap gap-2 mb-3'
     );
 }
 
