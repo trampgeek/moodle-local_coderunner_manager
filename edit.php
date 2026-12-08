@@ -115,8 +115,16 @@ $PAGE->navbar->add($title);
 // version. Moodle's question history works exactly this way, which is the
 // reason this does.
 $editing = $prototype?->draftversion ?? $prototype?->currentversion;
-if ($fromversion && !$readonly && $prototype) {
+// Not while a draft is outstanding. The history offers no link in that case --
+// see history_table::render() for why -- but the parameter is a plain GET with
+// no sesskey, so a bookmark, the back button or a reload after saving a draft
+// would otherwise still land on a form showing one version beside a banner
+// offering to publish another. Refusing it here is what makes the rule hold,
+// and it is why the two notices below can never appear together.
+if ($fromversion && !$readonly && $prototype && !$prototype->has_draft()) {
     $editing = $repo->version_for_editing($prototype, $fromversion);
+} else {
+    $fromversion = 0;
 }
 $own = $editing ? $editing->overrides : new override_set([], $prototype->name ?? '');
 

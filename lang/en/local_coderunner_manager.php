@@ -195,6 +195,7 @@ $string['historywho'] = 'By';
 $string['historywhat'] = 'What changed';
 $string['historychanges'] = 'Fields changed';
 $string['editthisversion'] = 'Edit this version';
+$string['historyeditblockedbydraft'] = 'Earlier versions cannot be opened for editing while this prototype has an unpublished draft, because the editor holds one version at a time. Publish or discard the draft first, using the buttons above.';
 $string['restoreconfirm'] = 'Bring back the content of version {$a}? It is saved as a new version, so nothing in the history is lost.';
 $string['nochangesrecorded'] = 'No fields changed.';
 $string['firstversion'] = 'First version.';

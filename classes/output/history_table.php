@@ -62,7 +62,31 @@ class history_table {
     ): string {
         $shown = $showall ? $versions : array_slice($versions, 0, self::DEFAULT_LIMIT, true);
 
+        // An outstanding draft takes the edit links away, rather than their
+        // being offered and then explained. The editor holds one thing at a
+        // time and the draft is it: opening an earlier version beside a draft
+        // gave a form showing one version next to a banner offering to publish
+        // another, and saving as a draft would have replaced the author's work
+        // without saying so. Preventing it costs nothing, because the way out
+        // is on the same page -- the banner's *Publish draft* and *Discard
+        // draft* -- and an author who wants an earlier version instead of
+        // their draft now chooses between them deliberately.
+        //
+        // edit.php refuses a fromversion parameter on the same condition, so
+        // this is the tidy half of the rule rather than the whole of it: a
+        // bookmark or a reload would otherwise still reach the page.
+        $blockedbydraft = $canrestore && $prototype->has_draft();
+        $canrestore = $canrestore && !$prototype->has_draft();
+
         $out = \html_writer::tag('h3', get_string('changehistory', 'local_coderunner_manager'));
+
+        if ($blockedbydraft) {
+            $out .= \html_writer::tag(
+                'p',
+                get_string('historyeditblockedbydraft', 'local_coderunner_manager'),
+                ['class' => 'text-muted small']
+            );
+        }
 
         if (count($versions) > count($shown)) {
             $out .= \html_writer::tag(

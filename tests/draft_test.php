@@ -190,4 +190,30 @@ final class draft_test extends \advanced_testcase {
         $this->assertSame('DRAFT', $saved->draftversion->overrides->get('template'));
         $this->assertSame('ELSEWHERE', $this->repo->chain_for($prototype->id)->resolve()->get('template'));
     }
+
+    /**
+     * The history offers no way into an earlier version while a draft is
+     * outstanding, because the editor holds one version at a time.
+     *
+     * Offered, it gave a form showing one version beside a banner offering to
+     * publish another, and saving as a draft replaced the author's work without
+     * saying so. edit.php refuses the parameter on the same condition, which is
+     * the half of the rule a test at this level cannot reach.
+     */
+    public function test_the_history_hides_its_edit_links_while_a_draft_waits(): void {
+        $prototype = $this->repo->save_new_version($this->published(), new override_set(['template' => 'SECOND'], 'p'));
+
+        $before = output\history_table::render($prototype, $this->repo->history($prototype->id), true);
+        $this->assertStringContainsString('fromversion', $before, 'There was no edit link to lose.');
+
+        $withdraft = $this->repo->save_draft($prototype, new override_set(['template' => 'DRAFT'], 'p'));
+        $after = output\history_table::render($withdraft, $this->repo->history($prototype->id), true);
+
+        $this->assertStringNotContainsString('fromversion', $after);
+        $this->assertStringContainsString(
+            get_string('historyeditblockedbydraft', 'local_coderunner_manager'),
+            $after,
+            'The links went without the reason going in their place.'
+        );
+    }
 }
