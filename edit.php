@@ -25,6 +25,7 @@
 use local_coderunner_manager\form\prototype_form;
 use local_coderunner_manager\output\history_table;
 use local_coderunner_manager\output\version_diff;
+use local_coderunner_manager\prototype_candidates;
 use local_coderunner_manager\prototype_installer;
 use local_coderunner_manager\prototype_repository;
 use qtype_coderunner\v6\override_set;
@@ -37,6 +38,10 @@ require_once($CFG->libdir . '/filelib.php');
 
 $id = optional_param('id', 0, PARAM_INT);
 $courseid = optional_param('courseid', 0, PARAM_INT);
+// Where the viewer is standing, kept because $courseid below becomes the
+// prototype's own scope. The two differ for a site prototype opened from a
+// course's library, which is the ordinary way a teacher reaches a built-in.
+$standingcourseid = $courseid;
 // The parent, either as a link's request to create a child of it or as the
 // menu's current choice on a reload. The menu posts an empty value while it is
 // showing *Choose...*, which cleans to 0, so -1 is what says the page was
@@ -83,14 +88,29 @@ $courseid = $courseid ?: SITEID;
 
 require_login($courseid == SITEID ? null : $courseid);
 $context = $courseid == SITEID ? context_system::instance() : context_course::instance($courseid);
-require_capability('qtype/coderunner:management', $context);
-
-// A site prototype is every course's business, so editing one is reserved to
-// administrators, as design section 8 intends. The capability is declared at
-// course level, which governs where it can be overridden, not where it can be
-// tested, so it cannot carry this on its own.
-if ($courseid == SITEID && !is_siteadmin()) {
-    throw new moodle_exception('siteprototypesareadminonly', 'local_coderunner_manager');
+// A site prototype is every course's business and every author's to *read*:
+// design section 9 relies on it, where the export rule is justified by "the
+// content is already readable: the editor shows a non-admin every field of a
+// site prototype". Editing one is still reserved to administrators, by
+// $readonly below -- which is the same read-only path a stock copy already
+// takes, and which gates every write on this page.
+//
+// So the capability is tested where the viewer is standing rather than at
+// system level, which is what a teacher holds. A *course* prototype still
+// needs the capability in its own course, or standing in one course would be
+// permission to read another's library.
+//
+// Section 8 says "Site-level prototypes stay with site administrators", which
+// is what the throw here used to implement. It contradicts section 9 and made
+// the builtinreadonly notice unreachable; the author's ruling on 9 December is
+// that section 9 is right and section 8's sentence is the error.
+if ($prototype && $prototype->is_site_prototype()) {
+    $standingcontext = $standingcourseid
+        ? context_course::instance($standingcourseid)
+        : context_system::instance();
+    require_capability('qtype/coderunner:management', $standingcontext);
+} else {
+    require_capability('qtype/coderunner:management', $context);
 }
 
 // A built-in can be edited, which splits it on save so that the change
@@ -108,7 +128,12 @@ $isbuiltin = $prototype && $prototype->builtin && !$prototype->issitedefaults;
 // were measured. The sensible edit is the prototype that inherits from this
 // one, which is the row still holding the plain name.
 $isstock = $prototype && prototype_installer::is_stock_copy($prototype);
-$readonly = ($isbuiltin && !(is_siteadmin() && $courseid == SITEID)) || $isstock;
+// Asked of prototype_candidates::may_edit(), which is exactly this question
+// -- manageable in its own scope, and a site administrator if it is site scoped -- so it is
+// asked rather than restated. Broader than the old test, which named built-ins
+// only and so left a non-builtin site prototype editable by anyone who reached
+// it; the throw above was what actually stopped that.
+$readonly = ($prototype && !prototype_candidates::may_edit($prototype)) || $isstock;
 
 $pageparams = $id ? ['id' => $id] : ['courseid' => $courseid];
 $url = new moodle_url('/local/coderunner_manager/edit.php', $pageparams);
@@ -415,7 +440,10 @@ if ($fromversion && !$readonly && $editing) {
 if ($readonly) {
     echo $OUTPUT->notification(
         get_string(
-            $isstock ? 'stockreadonly' : 'builtinreadonly',
+            // A site prototype that is not a built-in is read-only to a
+            // non-administrator too, and "this is a built-in" would be wrong
+            // about it.
+            $isstock ? 'stockreadonly' : ($isbuiltin ? 'builtinreadonly' : 'siteprototypesareadminonly'),
             'local_coderunner_manager',
             $prototype->name
         ),

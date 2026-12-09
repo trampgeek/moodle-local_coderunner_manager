@@ -168,12 +168,15 @@ function prototype_name_cell(prototype $prototype, int $depth): string {
     $indent = str_repeat('&nbsp;', $depth * 4);
     $name = s($prototype->name);
 
-    if (!prototype_candidates::may_edit($prototype)) {
-        // Named, but not offered: a built-in and every other site prototype is
-        // an administrator's to change, and the row still has to say what the
-        // prototype is and what uses it.
-        return $indent . $name;
-    }
+    // Linked even when it is not this viewer's to change. The editor shows a
+    // non-administrator every field of a site prototype, read-only -- design
+    // section 9 relies on that, and an author choosing a prototype needs to see
+    // what it sets. Reading it was refused outright until 9 December, which is
+    // why the row used to be plain text here.
+    //
+    // The course being browsed goes in the link, because that is where the
+    // capability is tested for a site prototype; without it the editor would
+    // test at system level and refuse a teacher.
 
     // Site defaults sits under every question on the server, so it is editable
     // only from the site prototypes page, where the surrounding text says what
@@ -189,7 +192,10 @@ function prototype_name_cell(prototype $prototype, int $depth): string {
     }
 
     return $indent . html_writer::link(
-        new moodle_url('/local/coderunner_manager/edit.php', ['id' => $prototype->id]),
+        new moodle_url(
+            '/local/coderunner_manager/edit.php',
+            ['id' => $prototype->id] + ($COURSE->id != SITEID ? ['courseid' => $COURSE->id] : [])
+        ),
         $name
     );
 }
