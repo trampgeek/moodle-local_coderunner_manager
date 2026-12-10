@@ -46,9 +46,18 @@ use qtype_coderunner\v6\prototype_import;
  * prototype this library already has under a different content, the row carries
  * the three answers as radio buttons -- leave it, add a version, import it as a
  * separate question type -- and the page is a form rather than a confirmation
- * button, because the answers have to travel with the confirmation. The
- * defaults are *add a version*, which is what a newer release of a library
- * means and what this page did before it asked.
+ * button, because the answers have to travel with the confirmation. The default
+ * is *add a version*, which is what a newer release of a library means and what
+ * this page did before it asked.
+ *
+ * **A collision found by name alone reads differently**, because its evidence
+ * is weaker: the file's identifier is one this site has never seen, and only
+ * the author knows whether the shared name means a shared question type. Such a
+ * row says so in as many words, wears a badge of its own rather than borrowing
+ * *New version*, and defaults to leaving the local copy alone. The default
+ * comes from {@see prototype_import::default_choice()} rather than being
+ * decided here, so that the button shown checked is the one an unanswered form
+ * would act on.
  */
 class import_plan {
     /**
@@ -189,11 +198,30 @@ class import_plan {
             prototype_import::REFUSE => 'bg-danger',
         ];
 
+        // A collision found by name alone is not announced as a new version,
+        // because by default it will not be one: the row is a question, and
+        // the badge says which question. An *unchanged* row keeps its own
+        // badge, since nothing will happen to it whatever the identities say.
+        $byname = !empty($entry['matchedbyname']);
+        $asquestion = $byname && $action === prototype_import::VERSION;
         $cell = \html_writer::tag(
             'span',
-            get_string('importaction_' . $action, 'local_coderunner_manager'),
-            ['class' => 'badge ' . ($classes[$action] ?? 'bg-secondary')]
+            $asquestion
+                ? get_string('importaction_samename', 'local_coderunner_manager')
+                : get_string('importaction_' . $action, 'local_coderunner_manager'),
+            ['class' => 'badge ' . ($asquestion ? 'bg-warning text-dark' : ($classes[$action] ?? 'bg-secondary'))]
         );
+
+        if ($byname) {
+            $cell .= \html_writer::div(
+                get_string('importmatchedbyname', 'local_coderunner_manager', (object) [
+                    'name' => s($entry['name']),
+                    'incoming' => s($entry['uuid']),
+                    'local' => s((string) $entry['localuuid']),
+                ]),
+                'small text-muted'
+            );
+        }
 
         if ($action === prototype_import::UNCHANGED) {
             return $cell . \html_writer::div(
@@ -216,25 +244,17 @@ class import_plan {
      * plan is rebuilt when the import is applied: a row number would be a
      * promise about an ordering that nothing keeps.
      *
-     * A built-in differs in one respect only, and it is worth saying on screen
-     * rather than leaving it to be discovered: a new version of a built-in
-     * splits it first, so CodeRunner's own copy stays on the site under a
-     * ` (stock) ` name and goes on being updated by each release, with the
-     * imported content sitting over it.
+     * What *add a version* means depends on what it is answering, which is
+     * {@see version_label()}'s business rather than this method's.
      *
      * @param array $entry one plan entry, which must be a collision.
      * @return string the rendered radio group.
      */
     private static function choices(array $entry): string {
         $name = 'choice[' . $entry['uuid'] . ']';
+        $default = prototype_import::default_choice($entry);
         $labels = [
-            prototype_import::CHOICE_VERSION => $entry['builtin']
-                ? get_string(
-                    'importchoice_versionbuiltin',
-                    'local_coderunner_manager',
-                    get_string('stockname', 'local_coderunner_manager', $entry['name'])
-                )
-                : get_string('importchoice_version', 'local_coderunner_manager'),
+            prototype_import::CHOICE_VERSION => self::version_label($entry),
             prototype_import::CHOICE_FRESH => get_string(
                 'importchoice_fresh',
                 'local_coderunner_manager',
@@ -253,7 +273,7 @@ class import_plan {
                 'id' => $id,
                 'class' => 'form-check-input',
             ];
-            if ($value === prototype_import::CHOICE_VERSION) {
+            if ($value === $default) {
                 $attributes['checked'] = 'checked';
             }
             $out .= \html_writer::div(
@@ -268,6 +288,35 @@ class import_plan {
             get_string('importchoicelegend', 'local_coderunner_manager', s($entry['name'])),
             ['class' => 'visually-hidden']
         ) . $out, ['class' => 'mt-1']);
+    }
+
+    /**
+     * The *add a version* answer, worded for the collision it answers.
+     *
+     * Three wordings rather than one, because the answer means three different
+     * commitments. For a built-in it is also a split, which is worth saying
+     * before rather than leaving to be discovered: CodeRunner's own copy stays
+     * on the site under a ` (stock) ` name and goes on being updated by each
+     * release, with the imported content sitting over it. For a prototype
+     * matched by name alone it is the author asserting that the two names mean
+     * one question type, which is the thing the identifiers could not settle,
+     * so the label says that rather than describing a mechanism.
+     *
+     * @param array $entry one plan entry.
+     * @return string the label.
+     */
+    private static function version_label(array $entry): string {
+        if ($entry['builtin']) {
+            return get_string(
+                'importchoice_versionbuiltin',
+                'local_coderunner_manager',
+                get_string('stockname', 'local_coderunner_manager', $entry['name'])
+            );
+        }
+
+        return empty($entry['matchedbyname'])
+            ? get_string('importchoice_version', 'local_coderunner_manager')
+            : get_string('importchoice_versionsamename', 'local_coderunner_manager');
     }
 
     /**
