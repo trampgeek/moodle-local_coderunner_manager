@@ -130,6 +130,11 @@ foreach ($questions as $question) {
         'category' => $question->categoryname,
         'bank' => $bank ? $bank->get_context_name(false) : '',
         'url' => usage_report::question_bank_url($question),
+        // Only a direct dependant may be moved: one that depends through a
+        // child prototype is not a question of this type, and moving it would
+        // take it off the child its author chose. The *via* column is what
+        // distinguishes them on screen, and this is the same distinction.
+        'entryid' => $pid === $id ? (int) $question->entryid : 0,
     ];
 }
 
@@ -139,8 +144,16 @@ foreach ($questions as $question) {
 // not shown at all rather than shown empty.
 $viachild = (bool) array_filter(array_column($rows, 'prototype'));
 
-$columns = ['name'];
-$headers = [get_string('usagequestion', 'local_coderunner_manager')];
+$movable = (bool) array_filter(array_column($rows, 'entryid'));
+
+$columns = [];
+$headers = [];
+if ($movable) {
+    $columns[] = 'select';
+    $headers[] = '';
+}
+$columns[] = 'name';
+$headers[] = get_string('usagequestion', 'local_coderunner_manager');
 if ($viachild) {
     $columns[] = 'prototype';
     $headers[] = get_string('usagevia', 'local_coderunner_manager');
@@ -155,6 +168,9 @@ $table->define_columns($columns);
 $table->define_headers($headers);
 $table->define_baseurl($url);
 $table->sortable(true, 'name', SORT_ASC);
+if ($movable) {
+    $table->no_sorting('select');
+}
 $table->set_attribute('class', 'table table-sm');
 $table->setup();
 
@@ -185,8 +201,33 @@ usort($rows, function (array $a, array $b) use ($sortcolumns): int {
 
 echo html_writer::tag('p', get_string('usagequestionsintro', 'local_coderunner_manager', count($rows)));
 
+// A form around the table, so that named questions can be ticked and moved to
+// another question type (open item 25). The capability for this course was
+// required above, so every row listed here is one the viewer may change; what
+// varies per row is only whether it is a direct dependant.
+if ($movable) {
+    $reparenturl = new moodle_url('/local/coderunner_manager/reparent.php');
+    echo html_writer::start_tag('form', ['method' => 'post', 'action' => $reparenturl->out(false)]);
+    $carried = ['id' => $id, 'incourse' => $incourse, 'sesskey' => sesskey()] + $scope;
+    foreach ($carried as $name => $value) {
+        echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
+    }
+}
+
 foreach ($rows as $row) {
-    $cells = [html_writer::link($row['url'], s($row['name']), ['target' => '_blank'])];
+    $cells = [];
+    if ($movable) {
+        $cells[] = $row['entryid']
+            ? html_writer::empty_tag('input', [
+                'type' => 'checkbox',
+                'name' => 'entries[]',
+                'value' => $row['entryid'],
+                'class' => 'form-check-input',
+                'aria-label' => get_string('reparentselectquestion', 'local_coderunner_manager', $row['name']),
+            ])
+            : '';
+    }
+    $cells[] = html_writer::link($row['url'], s($row['name']), ['target' => '_blank']);
     if ($viachild) {
         $cells[] = s($row['prototype']);
     }
@@ -195,6 +236,18 @@ foreach ($rows as $row) {
     $table->add_data($cells);
 }
 $table->finish_output();
+
+if ($movable) {
+    echo html_writer::div(
+        html_writer::tag(
+            'button',
+            get_string('reparentwithselected', 'local_coderunner_manager'),
+            ['type' => 'submit', 'class' => 'btn btn-secondary']
+        ),
+        'mb-3'
+    );
+    echo html_writer::end_tag('form');
+}
 
 if ($withheld) {
     echo html_writer::tag('p', get_string('usagewithheld', 'local_coderunner_manager', $withheld));

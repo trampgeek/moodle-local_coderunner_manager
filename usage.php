@@ -108,6 +108,8 @@ if ($descendants) {
 // CodeRunner questions in, with a link to the questions themselves, and every
 // other course lumped into one anonymous row, so that the totals always add up
 // without disclosing where the questions are.
+$anytickable = false;
+
 echo $OUTPUT->heading(get_string('usagequestions', 'local_coderunner_manager'), 3);
 
 if (!$bycourse) {
@@ -117,8 +119,22 @@ if (!$bycourse) {
     exit;
 }
 
+// The table is a form, so that whole courses can be ticked and their questions
+// moved to another question type in one action (open item 25). A course is
+// tickable only where this viewer may manage its CodeRunner questions, which is
+// the same test the questions page makes before listing them: managing the
+// prototype they use is not permission to change them. The anonymous
+// "other courses" row is never tickable, since naming what would move is the
+// point of the next page and that row exists precisely so as not to name it.
+$reparenturl = new moodle_url('/local/coderunner_manager/reparent.php');
+echo html_writer::start_tag('form', ['method' => 'post', 'action' => $reparenturl->out(false)]);
+foreach (['id' => $id, 'sesskey' => sesskey()] + $scope as $name => $value) {
+    echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
+}
+
 echo html_writer::start_tag('table', ['class' => 'table table-sm']);
 echo html_writer::start_tag('tr');
+echo html_writer::tag('th', '', ['class' => 'c0']);
 echo html_writer::tag('th', get_string('usagecourse', 'local_coderunner_manager'));
 echo html_writer::tag('th', get_string('usagequestioncount', 'local_coderunner_manager'));
 echo html_writer::end_tag('tr');
@@ -135,7 +151,25 @@ foreach ($report['courses'] as $row) {
         s($row['name'])
     );
 
+    // Named and tickable are the same test: the report lumps every course the
+    // viewer may not manage into the anonymous row below, so a row that has a
+    // name here is a row whose questions they may change. Asked explicitly all
+    // the same, so that a later change to what the report names cannot quietly
+    // make a course tickable that should not be.
+    $tickable = usage_report::may_see_course((int) $row['courseid']);
+    $tick = $tickable
+        ? html_writer::empty_tag('input', [
+            'type' => 'checkbox',
+            'name' => 'courses[]',
+            'value' => (int) $row['courseid'],
+            'class' => 'form-check-input',
+            'aria-label' => get_string('reparentselectcourse', 'local_coderunner_manager', $row['name']),
+        ])
+        : '';
+    $anytickable = $anytickable || $tickable;
+
     echo html_writer::start_tag('tr');
+    echo html_writer::tag('td', $tick);
     echo html_writer::tag('td', $name);
     echo html_writer::tag('td', $row['questions']);
     echo html_writer::end_tag('tr');
@@ -143,6 +177,7 @@ foreach ($report['courses'] as $row) {
 
 if ($report['other']['questions']) {
     echo html_writer::start_tag('tr');
+    echo html_writer::tag('td', '');
     echo html_writer::tag('td', get_string(
         'usageothercourses',
         'local_coderunner_manager',
@@ -153,10 +188,26 @@ if ($report['other']['questions']) {
 }
 
 echo html_writer::start_tag('tr');
+echo html_writer::tag('th', '');
 echo html_writer::tag('th', get_string('usagetotal', 'local_coderunner_manager'));
 echo html_writer::tag('th', $total);
 echo html_writer::end_tag('tr');
 echo html_writer::end_tag('table');
+
+// Offered only where something can be ticked: a viewer looking at a prototype
+// whose dependants are all in courses they do not manage has nothing to submit,
+// and a button that can only refuse is worse than no button.
+if ($anytickable) {
+    echo html_writer::div(
+        html_writer::tag(
+            'button',
+            get_string('reparentwithselected', 'local_coderunner_manager'),
+            ['type' => 'submit', 'class' => 'btn btn-secondary']
+        ),
+        'mb-3'
+    );
+}
+echo html_writer::end_tag('form');
 
 echo html_writer::tag('p', html_writer::link($listurl, get_string('backtolist', 'local_coderunner_manager')));
 echo $OUTPUT->footer();
