@@ -117,6 +117,7 @@ $string['importheaderfile'] = 'In the file';
 $string['importheaderhere'] = 'Here';
 $string['importmatchedbyname'] = 'This site has no question type with the file\'s identifier ({$a->incoming}), but it does have one called "{$a->name}" (identifier {$a->local}). They are very likely the same question type, set up separately on each site -- a prototype imported into CodeRunner 5, or created here, is given an identifier of its own, so two sites never agree about one. But CodeRunner cannot tell, so nothing happens to your copy unless you say below that it should.';
 $string['importnothere'] = 'Not on this site';
+$string['importnotyourstoversion'] = 'A new version of "{$a}" is not offered here: it is a site-wide question type, which only an administrator may change. You can still import the file\'s copy as a question type of your own, or ask an administrator to import it at site level.';
 $string['importignoringbuiltin'] = 'The file also names one built-in question type, which every CodeRunner site already has. It is left alone.';
 $string['importignoringbuiltins'] = 'The file also names {$a} built-in question types, which every CodeRunner site already has. They are left alone.';
 $string['importoutcome_created'] = '{$a} new';

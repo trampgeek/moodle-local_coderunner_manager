@@ -253,7 +253,8 @@ class import_plan {
     private static function choices(array $entry): string {
         $name = 'choice[' . $entry['uuid'] . ']';
         $default = prototype_import::default_choice($entry);
-        $labels = [
+        $allowed = prototype_import::allowed_choices($entry);
+        $labels = array_intersect_key([
             prototype_import::CHOICE_VERSION => self::version_label($entry),
             prototype_import::CHOICE_FRESH => get_string(
                 'importchoice_fresh',
@@ -261,9 +262,19 @@ class import_plan {
                 $entry['freshname']
             ),
             prototype_import::CHOICE_SKIP => get_string('importchoice_skip', 'local_coderunner_manager'),
-        ];
+        ], array_flip($allowed));
 
         $out = '';
+        if (!in_array(prototype_import::CHOICE_VERSION, $allowed, true)) {
+            // Said rather than simply left out: an author who has read the
+            // page's own description is expecting the offer, and "it is not
+            // yours to change" is a shorter road to an administrator than a
+            // missing radio button.
+            $out .= \html_writer::div(
+                get_string('importnotyourstoversion', 'local_coderunner_manager', s($entry['name'])),
+                'small text-muted'
+            );
+        }
         foreach ($labels as $value => $label) {
             $id = 'choice_' . $value . '_' . $entry['uuid'];
             $attributes = [
