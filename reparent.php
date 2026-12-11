@@ -28,8 +28,8 @@
  */
 
 use local_coderunner_manager\prototype_candidates;
+use local_coderunner_manager\form\reparent_target_form;
 use local_coderunner_manager\prototype_repository;
-use local_coderunner_manager\scope_picker;
 use local_coderunner_manager\reparenter;
 
 require_once(__DIR__ . '/../../config.php');
@@ -46,7 +46,20 @@ $incourse = optional_param('incourse', -1, PARAM_INT);
 $incourse = $incourse < 0 ? null : $incourse;
 $target = optional_param('target', 0, PARAM_INT);
 $confirm = optional_param('confirm', 0, PARAM_BOOL);
+// The selection arrives in one of two shapes, under two *different* names --
+// which is the point. The report pages post checkbox arrays, `entries[]`; every
+// step after that carries the whole selection as one comma-separated field,
+// `selection`, because a course can hold thousands of questions and a hidden
+// input each would be past `max_input_vars`. Two names rather than one,
+// because `optional_param_array()` raises a debugging message when the
+// parameter it is handed is a scalar -- and a debugging message is an
+// exception under Behat -- so a single name read both ways cannot be done
+// without inspecting the superglobals.
 $entryids = array_map('intval', optional_param_array('entries', [], PARAM_INT));
+if (!$entryids) {
+    $selection = optional_param('selection', '', PARAM_SEQUENCE);
+    $entryids = $selection === '' ? [] : array_map('intval', explode(',', $selection));
+}
 // The usage report selects whole courses rather than named questions, and a
 // course can hold thousands of them: posting one hidden field per question
 // would be a long way past `max_input_vars` and would make the selection
@@ -135,9 +148,15 @@ function reparent_hidden_fields(int $id, array $scope, ?int $incourse, array $en
     foreach ($fields as $name => $value) {
         $out .= html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
     }
-    foreach ($entryids as $entryid) {
-        $out .= html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'entries[]', 'value' => $entryid]);
-    }
+    // One field holding the whole selection, not one field per question: a
+    // course can hold thousands and a field each would be past
+    // `max_input_vars`. The page reads either shape, because the report pages
+    // post ordinary checkbox arrays.
+    $out .= html_writer::empty_tag('input', [
+        'type' => 'hidden',
+        'name' => 'selection',
+        'value' => implode(',', $entryids),
+    ]);
 
     return $out;
 }
@@ -165,75 +184,42 @@ if ($confirm && $target) {
     );
 }
 
-echo $OUTPUT->header();
+// Step 1 of 3: which question type to move them to. A form, because the menu
+// is `scope_picker`'s pair -- a course menu beside the type menu -- so that a
+// type in another course the author manages can be chosen, which is the whole
+// point of offering this at all on a site with a shared-prototype course.
+$form = new reparent_target_form($url, [
+    'id' => $id,
+    'courseid' => $courseid ?: null,
+    'incourse' => $incourse,
+    'entries' => $entryids,
+    'menucourseid' => $courseid ?: (int) SITEID,
+    'exclude' => array_merge([$id], $repo->descendant_ids($id)),
+]);
 
-// Step 1 of 3: which question type to move them to. The menu is the picker's
-// own, so what may be chosen here is what may be chosen in the question editor
-// -- the source itself excepted, since moving a question to where it already is
-// would be a no-op the plan would have to explain.
+if ($form->is_cancelled()) {
+    redirect($backurl);
+}
+
+$submitted = $form->get_data();
+if ($submitted && !empty($submitted->target)) {
+    $target = (int) $submitted->target;
+}
+
 if (!$target) {
-    // Built by the picker the prototype editor and the question form both use,
-    // rather than assembled here: it is the one place that spells the library's
-    // group headings and its indentation, so the menu an author chooses a
-    // target from looks like the menu they choose a parent from. The source and
-    // everything below it are excluded, which is the same exclusion the
-    // prototype editor makes to stop a prototype inheriting from itself -- and
-    // it means the menu cannot offer a choice {@see reparenter::plan()} would
-    // then refuse.
-    $excluded = array_merge([$id], $repo->descendant_ids($id));
-    $picker = new scope_picker('target', 'targetcourse', $excluded, new prototype_candidates($repo));
-    $menucourse = $courseid ?: (int) SITEID;
-    // `html_writer::select()` does not take option groups as
-    // [heading => options]. Each group must be a *one-entry array* whose key is
-    // the heading, because it reads them as `select_optgroup(key($label),
-    // current($label))` -- hand it a map and it takes the first option's id for
-    // the heading and the first label for the options, then fails trying to
-    // iterate a string.
-    $options = [];
-    foreach ($picker->optgroups($menucourse, null, $menucourse) as $heading => $groupoptions) {
-        $options[] = [$heading => $groupoptions];
-    }
+    reparent_target_form::require_reload_on_change();
 
+    echo $OUTPUT->header();
     echo html_writer::tag('p', get_string('reparentchooseintro', 'local_coderunner_manager', (object) [
         'count' => count($entryids),
         'name' => s($prototype->name),
     ]));
-
-    if (!$options) {
-        echo $OUTPUT->notification(
-            get_string('reparentnotargets', 'local_coderunner_manager'),
-            \core\output\notification::NOTIFY_WARNING
-        );
-        echo html_writer::tag('p', html_writer::link($backurl, get_string('back')));
-        echo $OUTPUT->footer();
-        exit;
-    }
-
-    echo html_writer::tag(
-        'form',
-        reparent_hidden_fields($id, $scope, $incourse, $entryids)
-            . html_writer::div(
-                html_writer::label(
-                    get_string('reparenttargetlabel', 'local_coderunner_manager'),
-                    'reparent-target'
-                )
-                . html_writer::select($options, 'target', '', ['' => 'choosedots'], ['id' => 'reparent-target']),
-                'mb-3'
-            )
-            . html_writer::div(
-                html_writer::tag(
-                    'button',
-                    get_string('continue'),
-                    ['type' => 'submit', 'class' => 'btn btn-primary']
-                ) . html_writer::link($backurl, get_string('cancel'), ['class' => 'btn btn-secondary']),
-                'd-flex gap-2'
-            ),
-        ['method' => 'post', 'action' => $url->out(false)]
-    );
-
+    $form->display();
     echo $OUTPUT->footer();
     exit;
 }
+
+echo $OUTPUT->header();
 
 // Step 2 of 3: what it would do.
 $plan = $reparenter->plan($id, $target, $entryids);
