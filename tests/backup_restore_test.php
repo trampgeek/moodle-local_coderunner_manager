@@ -794,6 +794,77 @@ final class backup_restore_test extends \advanced_testcase {
      * @param string $backupid the backup to restore.
      * @return int the new course's id.
      */
+    /**
+     * Make a backup claim it was taken on a different site.
+     *
+     * `is_samesite()` compares `moodle_backup.xml`'s
+     * `original_site_identifier_hash` against this site's, so rewriting that
+     * one element is the whole of what distinguishes a migration from a copy.
+     * There is no other way to reach the cross-site branches from a test: a
+     * single site is all a test has, and the rest of the backup must stay
+     * exactly as the backup code wrote it or the thing under test is a fiction.
+     *
+     * @param string $backupid the backup to doctor.
+     */
+    private function pretend_another_site(string $backupid): void {
+        $path = make_backup_temp_directory($backupid, false) . '/moodle_backup.xml';
+        $xml = file_get_contents($path);
+        $doctored = preg_replace(
+            '~<original_site_identifier_hash>.*?</original_site_identifier_hash>~',
+            '<original_site_identifier_hash>' . sha1('some other site') . '</original_site_identifier_hash>',
+            $xml,
+            1,
+            $count
+        );
+        $this->assertSame(1, $count, 'The backup did not record a site identifier to change.');
+        file_put_contents($path, $doctored);
+    }
+
+    /**
+     * Restoring from another site does not adopt a prototype that belongs to
+     * one of this site's other courses.
+     *
+     * Decision 40. Course identity does not survive a site boundary, so a
+     * match in another course cannot be told from a course that merely
+     * imported the same upstream library -- and adopting would couple two
+     * courses whose staff have no reason to know of each other, which no
+     * author could have created through the picker. The restored course gets
+     * its own copy, with an identifier of its own so that the site still holds
+     * one prototype per identifier.
+     */
+    public function test_a_cross_site_restore_does_not_adopt_another_courses_prototype(): void {
+        $prototype = $this->make_prototype('travelled', 'ORIGINAL');
+        $questionid = $this->make_question($prototype);
+
+        $backupid = $this->backup_course();
+        $this->pretend_another_site($backupid);
+        $newcourseid = $this->restore($backupid);
+
+        // The original is untouched and still the only holder of its identifier.
+        $this->assertCount(
+            1,
+            $this->repo->find_by_uuid($prototype->uuid),
+            'The site must still hold one prototype per identifier.'
+        );
+        $this->assertSame(
+            (int) $this->course->id,
+            (int) $this->repo->get_or_fail($prototype->id)->courseid,
+            "The original's own scope must not have moved."
+        );
+
+        // The restored course has its own copy, with its own identifier.
+        $copy = $this->repo->find_by_name_for_course('travelled', $newcourseid);
+        $this->assertNotNull($copy, 'The restored course did not get a copy at all.');
+        $this->assertNotSame((int) $prototype->id, (int) $copy->id, 'It adopted the other course\'s prototype.');
+        $this->assertSame($newcourseid, (int) $copy->courseid);
+        $this->assertNotSame($prototype->uuid, $copy->uuid, 'The copy needs an identifier of its own.');
+
+        // And the restored question uses the copy, which resolves as it did.
+        $restoredid = $this->restored_question_id($questionid, $newcourseid);
+        $this->assertSame((int) $copy->id, $this->resolved_prototype_id($restoredid));
+        $this->assertSame('ORIGINAL', $this->resolved_template($restoredid));
+    }
+
     private function restore(string $backupid): int {
         $newcourseid = \restore_dbops::create_new_course(
             'Restored',

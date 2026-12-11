@@ -185,6 +185,71 @@ class restore_local_coderunner_manager_plugin extends restore_local_plugin {
     }
 
     /**
+     * The prototype on this site a backed-up one may be adopted into, if any.
+     *
+     * **Decision 40's rule, and the whole of what changed.** Three limbs, and
+     * a course-scope prototype in some *other* course is deliberately not among
+     * them:
+     *
+     * 1. **site scope**, which covers the built-ins -- never carried in a
+     *    backup, and identified by a uuid derived from the canonical name, so
+     *    the same on every site -- and any user-written site prototype this
+     *    site already has;
+     * 2. **this course**, which is the course's own prototype arriving back,
+     *    restored at the course attachment point moments earlier;
+     * 3. **anywhere on this site, when the backup was made on this site.** Safe
+     *    only because of rule 1: with one prototype per identifier per site, a
+     *    match here is necessarily the very row the backup was made from, and
+     *    not a stranger that happens to share the identifier. This is what
+     *    makes a course restored onto its own site -- a course copy, an
+     *    import, a rollback -- re-attach to the prototypes it was using,
+     *    including ones it borrowed from another course.
+     *
+     * **Why not `may_use_course()`**, which is how core gates the same decision
+     * for shared question banks (`restore_move_module_questions_categories`).
+     * The author's objection on 11 December is decisive: full course restores
+     * are normally done by administrators, who hold every capability in every
+     * course, so the test is unconditionally true in exactly the case that
+     * matters -- a whole-server migration -- and the rule would collapse to
+     * *always adopt*. The question is not *may this user create this relation?*
+     * but *did this relation exist before?*, and `is_samesite()` answers that
+     * where course identity is meaningful at all.
+     *
+     * **And why nothing is adopted across courses from another site.** Course
+     * identity does not survive a site boundary, so a match in a third course
+     * cannot be distinguished from a course that merely imported the same
+     * upstream library; adopting would couple two courses whose staff have no
+     * reason to know of each other, which no author could have created through
+     * the picker, and which decision 35 would then break when either course was
+     * deleted. The copy is made in the restored course instead, and the sharing
+     * is rebuilt by hand if it is wanted -- decision 39's tool exists for it.
+     *
+     * @param prototype_repository $repo the repository to look in.
+     * @param string $uuid the identifier the backup carried.
+     * @param int $courseid the course being restored into.
+     * @return prototype|null the prototype to adopt, or null to create one.
+     */
+    protected function adoptable(prototype_repository $repo, string $uuid, int $courseid): ?prototype {
+        if ($uuid === '') {
+            return null;
+        }
+
+        // Limbs 1 and 2: this course's own, then the site's.
+        $here = $repo->find_in_scope_by_uuid($uuid, $courseid);
+        if ($here !== null) {
+            return $here;
+        }
+
+        // Limb 3.
+        if ($this->task->is_samesite()) {
+            $matches = $repo->find_by_uuid($uuid);
+            return $matches ? reset($matches) : null;
+        }
+
+        return null;
+    }
+
+    /**
      * Reuse or create the prototype a backup element describes.
      *
      * @param array $data the prototype, with its versions nested.
@@ -203,7 +268,7 @@ class restore_local_coderunner_manager_plugin extends restore_local_plugin {
         $courseid = (int) $this->task->get_courseid();
         $repo = $this->repo();
 
-        $existing = $repo->find_one_by_uuid((string) ($record->uuid ?? ''), $courseid);
+        $existing = $this->adoptable($repo, (string) ($record->uuid ?? ''), $courseid);
         if ($existing !== null) {
             // Reused, so nothing is written and no files are wanted: the
             // prototype already here keeps the ones it has.
@@ -224,6 +289,11 @@ class restore_local_coderunner_manager_plugin extends restore_local_plugin {
             $version['parentid'] = $this->resolve_parent($version, $courseid);
         }
         unset($version);
+
+        // An identifier names one prototype per site (decision 40), so a copy
+        // created where the site already holds that identifier takes a fresh
+        // one and is a question type of its own from here on.
+        $record->uuid = $repo->identifier_for_new_copy((string) ($record->uuid ?? ''));
 
         $new = $repo->restore_prototype(
             $record,

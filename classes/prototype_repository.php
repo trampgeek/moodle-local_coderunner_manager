@@ -996,6 +996,36 @@ class prototype_repository {
     }
 
     /**
+     * The identifier a newly created copy should carry.
+     *
+     * The one it came with, unless this site already holds a prototype with
+     * that identifier, in which case a fresh one -- because **an identifier
+     * names one prototype per site** (decision 40). Every door that creates a
+     * prototype from something another site described asks this: both import
+     * doors, through {@see \qtype_coderunner\v6\chain_transport}, and the
+     * restore.
+     *
+     * **A copy with a fresh identifier is a different question type**, which is
+     * what it has in fact become: the two can be versioned apart from that
+     * moment and nothing afterwards can tell which was which. A later release
+     * of the original will no longer reach this copy by identifier, so every
+     * caller reports having done it rather than only doing it.
+     *
+     * Nothing about resolution changes: questions and child prototypes refer to
+     * a prototype by its database id.
+     *
+     * @param string $uuid the identifier the file or backup carried.
+     * @return string the identifier to create with.
+     */
+    public function identifier_for_new_copy(string $uuid): string {
+        if ($uuid === '' || !$this->find_by_uuid($uuid)) {
+            return $uuid;
+        }
+
+        return \core\uuid::generate();
+    }
+
+    /**
      * Give a fresh identifier to every prototype sharing one with another.
      *
      * **Preparation for the unique index on `uuid`, and part of the same
