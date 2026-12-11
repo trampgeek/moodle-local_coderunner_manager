@@ -1010,4 +1010,115 @@ final class prototype_repository_test extends \advanced_testcase {
 
         return $prototype;
     }
+
+    /**
+     * A name used by this course's questions through a borrowed prototype is
+     * taken, even though the prototype is not in this course's library.
+     *
+     * Decision 40. Each author did the right thing to reach this state -- the
+     * import that would create the local copy deliberately does not look
+     * outside the scope it imports into, so it cannot see the borrowed one --
+     * which is why the name rule has to.
+     */
+    public function test_a_name_borrowed_by_this_courses_questions_is_taken(): void {
+        global $DB;
+
+        $mine = (int) $this->getDataGenerator()->create_course()->id;
+        $theirs = (int) $this->getDataGenerator()->create_course()->id;
+
+        // Their prototype, which my course's question will be built on.
+        $borrowed = $this->repo->create('shared_type', $theirs, new override_set([], 'shared_type'));
+
+        $this->assertNull(
+            $this->repo->name_clash('shared_type', $mine),
+            'Until a question here uses it, another course\'s name is no concern of this one.'
+        );
+
+        $generator = $this->getDataGenerator()->get_plugin_generator('core_question');
+        $category = $generator->create_question_category(
+            ['contextid' => \context_course::instance($mine)->id]
+        );
+        $question = $generator->create_question('coderunner', null, [
+            'category' => $category->id,
+            'name' => 'Borrower',
+        ]);
+        $DB->set_field(
+            'question_coderunner_options',
+            'prototypeid',
+            $borrowed->id,
+            ['questionid' => $question->id]
+        );
+
+        $this->assertSame(
+            'nameinuseborrowed',
+            $this->repo->name_clash('shared_type', $mine),
+            'A name this course\'s questions resolve is spoken for, wherever the prototype lives.'
+        );
+        $this->assertNull(
+            $this->repo->name_clash('shared_type', (int) $this->getDataGenerator()->create_course()->id),
+            'A third course, whose questions use nothing of that name, is unaffected.'
+        );
+    }
+
+    /**
+     * Duplicated identifiers are repaired, keeping one row per identifier.
+     *
+     * The preparation for the unique index: the lowest id keeps the identifier
+     * and the rest become clones of it.
+     */
+    public function test_duplicate_identifiers_are_repaired(): void {
+        global $DB;
+
+        $one = $this->repo->create('first', (int) SITEID, new override_set([], 'first'));
+        $two = $this->repo->create('second', (int) SITEID, new override_set([], 'second'));
+        // The state the index will forbid, reached the way a restore reached it.
+        $DB->set_field(prototype_repository::PROTOTYPES, 'uuid', $one->uuid, ['id' => $two->id]);
+
+        $renamed = $this->repo->make_uuids_unique();
+
+        $this->assertSame([$two->id => 'second'], $renamed, 'The lowest id keeps the identifier.');
+        $this->assertSame(
+            $one->uuid,
+            $this->repo->get_or_fail($one->id)->uuid,
+            "The keeper's identifier must be untouched."
+        );
+        $this->assertNotSame($one->uuid, $this->repo->get_or_fail($two->id)->uuid);
+        $this->assertSame([], $this->repo->make_uuids_unique(), 'And it is idempotent.');
+    }
+
+    /**
+     * A built-in keeps its identifier, whatever else shares it.
+     *
+     * Its uuid is derived from its name and is how `install_builtins()` finds
+     * what to update, so re-identifying one would lose the site's built-in.
+     */
+    public function test_a_builtin_keeps_its_identifier(): void {
+        global $DB;
+
+        // The impostor is created first, so it holds the lower id: without the
+        // built-in rule the ordinary lowest-id tie-break would keep *it* and
+        // re-identify the built-in, which is the fault being guarded against.
+        $impostor = $this->repo->create('impostor', (int) SITEID, new override_set([], 'impostor'));
+        $builtin = $this->repo->create(
+            'a_builtin',
+            (int) SITEID,
+            new override_set([], 'a_builtin'),
+            null,
+            '',
+            '',
+            true,
+            prototype_installer::builtin_uuid('a_builtin')
+        );
+        $DB->set_field(prototype_repository::PROTOTYPES, 'uuid', $builtin->uuid, ['id' => $impostor->id]);
+        $this->assertLessThan($builtin->id, $impostor->id, 'The fixture needs the impostor to be older.');
+
+        $renamed = $this->repo->make_uuids_unique();
+
+        $this->assertSame([$impostor->id => 'impostor'], $renamed);
+        $this->assertSame(
+            prototype_installer::builtin_uuid('a_builtin'),
+            $this->repo->get_or_fail($builtin->id)->uuid,
+            'A built-in must keep the identifier its name derives to.'
+        );
+    }
 }

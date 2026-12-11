@@ -30,6 +30,7 @@ $string['needscoderunner6'] = 'The CodeRunner prototype manager is part of CodeR
 $string['cannotdeletesitedefaults'] = 'The Site defaults prototype sits at the root of every prototype chain and cannot be deleted.';
 $string['cyclicparent'] = 'Prototype "{$a->name}" cannot have "{$a->parent}" as its parent, because that would form a cycle.';
 $string['nameinuse'] = 'The prototype name "{$a}" is already used by another prototype visible from this course.';
+$string['nameinuseborrowed'] = 'A question type of that name is already used by questions in this course, from another course\'s library. Two question types of one name in one course cannot be told apart, and would not survive a backup and restore. Choose a different name.';
 $string['nameinuseatsite'] = 'The prototype name "{$a}" is already used by a site prototype.';
 $string['nameinuseincourse'] = 'The prototype name "{$a}" is already used by a prototype in at least one course, so it cannot be used for a site prototype.';
 $string['headerfieldsset'] = 'Fields set';

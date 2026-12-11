@@ -996,12 +996,80 @@ class prototype_repository {
     }
 
     /**
+     * Give a fresh identifier to every prototype sharing one with another.
+     *
+     * **Preparation for the unique index on `uuid`, and part of the same
+     * upgrade step** (decision 40). An identifier names one prototype per
+     * site; until the index enforced it, two doors could introduce a second
+     * row holding one -- a restore adopting across courses, and the manager's
+     * import, which deliberately gives each course its own copy. Adding the
+     * index to a site that still holds such a pair would fail the upgrade, so
+     * the repair cannot be left to an administrator even where only one site
+     * is known to need it.
+     *
+     * **Which row keeps the identifier.** A built-in always does: its uuid is
+     * derived from its canonical name (decision 23) and is how
+     * `install_builtins()` finds what to update, so re-identifying one would
+     * lose the site's own built-in. Otherwise the lowest id keeps it, which is
+     * the oldest row and the same tie-break {@see find_one_by_uuid()} used.
+     * The others become clones of it, which is what they already were in
+     * substance: each can be versioned apart from the rest.
+     *
+     * Idempotent, so it may be called from an upgrade that reruns.
+     *
+     * @return array the names of the prototypes given a new identifier, by id.
+     */
+    public function make_uuids_unique(): array {
+        global $DB;
+
+        $duplicated = $DB->get_fieldset_sql("
+            SELECT uuid
+              FROM {" . self::PROTOTYPES . "}
+          GROUP BY uuid
+            HAVING COUNT(*) > 1");
+
+        $renamed = [];
+        foreach ($duplicated as $uuid) {
+            $rows = $DB->get_records(self::PROTOTYPES, ['uuid' => $uuid], 'id ASC', 'id, name, builtin');
+            // The keeper first, so everything after it is re-identified.
+            $keeper = null;
+            foreach ($rows as $row) {
+                if ($row->builtin) {
+                    $keeper = (int) $row->id;
+                    break;
+                }
+            }
+            $keeper ??= (int) reset($rows)->id;
+
+            foreach ($rows as $row) {
+                if ((int) $row->id === $keeper) {
+                    continue;
+                }
+                $DB->set_field(self::PROTOTYPES, 'uuid', \core\uuid::generate(), ['id' => $row->id]);
+                $renamed[(int) $row->id] = $row->name;
+            }
+        }
+
+        return $renamed;
+    }
+
+    /**
      * Whether a name may be used for a prototype in the given scope.
      *
      * A name must be unique among one course's prototypes and all site
      * prototypes taken together, so that a course prototype can never shadow a
      * site one and an author never sees two prototypes of the same name. A new
      * site prototype therefore needs a name that no course already uses.
+     *
+     * **And a name this course's own questions already use is taken too**, even
+     * where the prototype holding it belongs to another course (decision 40).
+     * Without that, one course could hold its own X while its questions used a
+     * borrowed X -- each author having done the right thing, since the import
+     * that created the local copy deliberately does not look outside the scope
+     * it is importing into and so cannot see the borrowed one. Live, that
+     * leaves two *what depends on X* reports each telling half the truth; and a
+     * backup cannot represent it at all, because two rows of one name in one
+     * course's banks collapse into one on restore.
      *
      * @param string $name the proposed name.
      * @param int $courseid the scope, or SITEID for a site prototype.
@@ -1046,7 +1114,54 @@ class prototype_repository {
         )) {
             return 'nameinuseatsite';
         }
+        if ($this->name_used_by_questions_of($name, $courseid, $excludeid)) {
+            return 'nameinuseborrowed';
+        }
         return null;
+    }
+
+    /**
+     * Whether a name belongs to a prototype this course's questions already
+     * use, wherever that prototype lives.
+     *
+     * The last limb of {@see name_clash()}, and the only one that looks outside
+     * the scope: a borrowed prototype is not in this course's library but its
+     * name is spoken for all the same, because the course's questions resolve
+     * it. Asked of the banks rather than of the library for that reason.
+     *
+     * Restricted to the course's own question banks, which is what
+     * {@see bank_contextids_for_course()} answers; a question elsewhere using
+     * this course's prototype is that course's business and not this one's.
+     *
+     * @param string $name the proposed name.
+     * @param int $courseid the course the prototype would belong to.
+     * @param int $excludeid a prototype to ignore, when checking a rename.
+     * @return bool true if the name is spoken for.
+     */
+    protected function name_used_by_questions_of(string $name, int $courseid, int $excludeid = 0): bool {
+        global $DB;
+
+        $contextids = $this->bank_contextids_for_course($courseid);
+        if (!$contextids) {
+            return false;
+        }
+
+        [$ctxsql, $params] = $DB->get_in_or_equal($contextids, SQL_PARAMS_NAMED, 'ctx');
+        $params['name'] = $name;
+        $params['excludeid'] = $excludeid;
+        $params['courseid'] = $courseid;
+
+        return $DB->record_exists_sql("
+            SELECT 1
+              FROM {question_coderunner_options} o
+              JOIN {" . self::PROTOTYPES . "} p ON p.id = o.prototypeid
+              JOIN {question_versions} qv ON qv.questionid = o.questionid
+              JOIN {question_bank_entries} qbe ON qbe.id = qv.questionbankentryid
+              JOIN {question_categories} qc ON qc.id = qbe.questioncategoryid
+             WHERE p.name = :name
+                   AND p.id <> :excludeid
+                   AND p.courseid <> :courseid
+                   AND qc.contextid $ctxsql", $params);
     }
 
     /**

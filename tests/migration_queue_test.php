@@ -39,9 +39,28 @@ defined('MOODLE_INTERNAL') || die();
 #[\PHPUnit\Framework\Attributes\Group('local_coderunner_manager')]
 final class migration_queue_test extends \advanced_testcase {
     protected function setUp(): void {
+        global $DB;
+
         parent::setUp();
         $this->resetAfterTest();
         $this->setAdminUser();
+
+        // **The test environment's own baseline may hold one of these.** This
+        // plugin's `upgrade.php` ends by calling `queue_migration_if_needed()`,
+        // which queues the task when a site has no prototypes -- and a freshly
+        // built test database has none, so initialising the environment leaves
+        // a queued task that `resetAfterTest()` faithfully restores before
+        // every test. The counts below are then one too high and
+        // `test_nothing_queued_when_the_site_is_already_migrated` cannot pass.
+        // Cleared here rather than worked around in each test, because what
+        // these tests are about is what *they* queue, not what the environment
+        // arrived holding. Re-initialising is routine -- a version bump
+        // requires it -- so this is not a one-off.
+        $DB->delete_records_select(
+            'task_adhoc',
+            $DB->sql_like('classname', ':classname'),
+            ['classname' => '%install_prototypes']
+        );
     }
 
     /**
