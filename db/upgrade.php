@@ -157,6 +157,21 @@ function xmldb_local_coderunner_manager_upgrade($oldversion): bool {
         upgrade_plugin_savepoint(true, 2026121101, 'local', 'coderunner_manager');
     }
 
+    if ($oldversion < 2026121200) {
+        // Where a copy had to take a fresh identifier because the site already
+        // held the one it arrived with, the identifier it lost (decision 40).
+        // It is what the library's row says about such a copy, and the only
+        // record that a fork happened at all: the fresh identifier is random
+        // and nothing else links the two rows.
+        $table = new xmldb_table('local_coderunner_manager_prototypes');
+        $field = new xmldb_field('forkedfromuuid', XMLDB_TYPE_CHAR, '36', null, null, null, null, 'uuid');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        upgrade_plugin_savepoint(true, 2026121200, 'local', 'coderunner_manager');
+    }
+
     // Checked on every upgrade rather than inside a version guard, because the
     // case it recovers from is a task that was lost, which carries no version
     // of its own. It queues nothing when the prototypes are present and every

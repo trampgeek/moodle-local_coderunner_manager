@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="local/coderunner_manager/db" VERSION="20261105" COMMENT="CodeRunner prototype manager tables."
+<XMLDB PATH="local/coderunner_manager/db" VERSION="20261212" COMMENT="CodeRunner prototype manager tables."
 >
   <TABLES>
     <TABLE NAME="local_coderunner_manager_prototypes" COMMENT="One row per CodeRunner question prototype. Holds the prototype's identity and scope; its content lives in the versions table.">
@@ -7,7 +7,8 @@
         <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
         <FIELD NAME="name" TYPE="char" LENGTH="255" NOTNULL="true" SEQUENCE="false" COMMENT="The label authors see. Unique among a course's prototypes and all site prototypes taken together, which is enforced in code because the site part cannot be expressed as an index."/>
         <FIELD NAME="courseid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="The course the prototype belongs to. SITEID for a site prototype. Scope decides who may edit it and who is offered it, and plays no part in running a question."/>
-        <FIELD NAME="uuid" TYPE="char" LENGTH="36" NOTNULL="true" SEQUENCE="false" COMMENT="A stable identifier created with the prototype and kept through export, backup and restore, so copies of the same prototype elsewhere can be recognised. Not unique on a site: a restore that cannot use the original creates a copy carrying the same identifier."/>
+        <FIELD NAME="uuid" TYPE="char" LENGTH="36" NOTNULL="true" SEQUENCE="false" COMMENT="A stable identifier created with the prototype and kept through export, backup and restore, so copies of the same prototype elsewhere can be recognised. Unique site-wide, enforced by the index below: an identifier names one prototype per site (decision 40), and a copy that cannot keep the one it arrived with takes a fresh one and is a question type of its own."/>
+        <FIELD NAME="forkedfromuuid" TYPE="char" LENGTH="36" NOTNULL="false" SEQUENCE="false" COMMENT="The identifier this row arrived with and could not keep, because the site already held it. Set only on a copy forked by that rule, which is what the library says on its row; null for every prototype created here. A fact about this site's library rather than about the prototype, so it is neither exported nor backed up."/>
         <FIELD NAME="builtin" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="True for a prototype shipped with CodeRunner, which each release reinstalls and which authors cannot edit."/>
         <FIELD NAME="issitedefaults" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="True for the single Site defaults prototype that sits at the root of every chain. Unlike a built-in it is created once and never rewritten by an upgrade, because site administrators edit it; and it cannot be deleted."/>
         <FIELD NAME="currentversionid" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false" COMMENT="The version that questions and child prototypes resolve against. Null only in the moment between inserting a prototype and inserting its first version, inside one transaction."/>

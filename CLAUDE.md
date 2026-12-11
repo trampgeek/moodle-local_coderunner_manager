@@ -78,10 +78,14 @@ carried.
 
 ## Invariants that are easy to break
 
-- **An identifier names one prototype per site**, enforced by a unique index on `uuid`. Every door
-  that creates a prototype from something another site described asks
-  `identifier_for_new_copy()` first. A copy that cannot keep the identifier becomes a separate
-  question type, and each door says so.
+- **An identifier names one prototype per site**, enforced by a unique index on `uuid`.
+  `restore_prototype()` is the one door that creates a prototype from something another site
+  described -- the course restore and both import doors reach it -- so it asks
+  `identifier_for_new_copy()` itself and records the displaced identifier in `forkedfromuuid`. A
+  copy that cannot keep the identifier becomes a separate question type; each door says so at the
+  time, and the library's row says so afterwards, which is the only way a fork is visible at all.
+  `forkedfromuuid` is neither exported nor backed up: it names an identifier on this site, and each
+  fork records itself as it happens.
 - **Write order matters, not just the end state.** `split_builtin()` has to give the edited row a
   new identifier *before* inserting the stock copy that takes the old one. Doing it the other way
   leaves two rows holding one identifier for the rest of the transaction, which the index rejects —

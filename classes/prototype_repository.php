@@ -133,14 +133,18 @@ class prototype_repository {
     }
 
     /**
-     * All prototypes with the given stable identifier.
+     * The prototype with the given stable identifier, as a list.
      *
-     * The identifier is not unique on a site: a restore or import that cannot
-     * use the original creates a copy carrying the same one. Callers choose
-     * between the results by scope.
+     * **At most one, since decision 40**: an identifier names one prototype
+     * per site, enforced by a unique index, and a copy that cannot keep the
+     * one it arrived with is created with a fresh one instead. The list shape
+     * is kept because every caller asks this as *does the site hold it*, which
+     * an empty array answers, and because it is what distinguished the site
+     * from the scope-ordered {@see find_one_by_uuid()} before uniqueness did.
      *
      * @param string $uuid the stable identifier.
-     * @return prototype[] prototypes, keyed by id.
+     * @return prototype[] the prototype holding it, keyed by id; empty if none
+     *      does.
      */
     public function find_by_uuid(string $uuid): array {
         global $DB;
@@ -451,6 +455,38 @@ class prototype_repository {
      */
     protected function stock_name(string $name, int $courseid): string {
         return $this->free_name(get_string('stockname', 'local_coderunner_manager', $name), $courseid);
+    }
+
+    /**
+     * The name a prototype arriving in a restore should be created under.
+     *
+     * Its own, unless that name is taken here, in which case the name plus a
+     * worded marker -- `python3 (restored)` -- rather than the bare numeric
+     * suffix {@see free_name()} would otherwise give it. The marker is the
+     * whole of what the library says about a conflict rename: a row called
+     * `python3 (2)` leaves an author to guess whether they made it, while one
+     * called `python3 (restored)` has already answered them, and this is the
+     * one door where nobody is watching when it happens. The numeric suffix is
+     * still the fallback, for the second restore of the same course.
+     *
+     * The same marker is not used by the manager's import, deliberately: its
+     * preview shows the author the exact name the copy will take before they
+     * agree to it, so the name has already been told to the one person who
+     * would have had to guess.
+     *
+     * @param string $name the name the backup carried.
+     * @param int $courseid the course being restored into.
+     * @return string the name to create under.
+     */
+    public function name_for_restored_copy(string $name, int $courseid): string {
+        if ($this->name_clash($name, $courseid) === null) {
+            return $name;
+        }
+
+        return $this->free_name(
+            get_string('restoredname', 'local_coderunner_manager', $name),
+            $courseid
+        );
     }
 
     /**
@@ -1009,10 +1045,21 @@ class prototype_repository {
      *
      * The one it came with, unless this site already holds a prototype with
      * that identifier, in which case a fresh one -- because **an identifier
-     * names one prototype per site** (decision 40). Every door that creates a
-     * prototype from something another site described asks this: both import
-     * doors, through {@see \qtype_coderunner\v6\chain_transport}, and the
-     * restore.
+     * names one prototype per site** (decision 40). It is asked by
+     * {@see restore_prototype()}, which is the door every prototype created
+     * from something another site described passes through -- both import
+     * doors, by way of {@see \qtype_coderunner\v6\chain_transport}, and the
+     * course restore.
+     *
+     * **Each of those doors would otherwise create a second holder.** The
+     * manager's import looks for a match only in the scope it is importing
+     * into, deliberately, so it cannot see a prototype of that identifier in
+     * another course and would copy the identifier along with the content; and
+     * a restore reaches the same place from a backup of another site. Both
+     * report the fork before making it, because the consequence is the
+     * author's to know ({@see \qtype_coderunner\v6\prototype_import::classify()}
+     * and `chain_transport::import_report()`); the restore cannot, having
+     * nobody to report to, which is why the row itself records it.
      *
      * **A copy with a fresh identifier is a different question type**, which is
      * what it has in fact become: the two can be versioned apart from that
@@ -1052,7 +1099,14 @@ class prototype_repository {
      * lose the site's own built-in. Otherwise the lowest id keeps it, which is
      * the oldest row and the same tie-break {@see find_one_by_uuid()} used.
      * The others become clones of it, which is what they already were in
-     * substance: each can be versioned apart from the rest.
+     * substance: each can be versioned apart from the rest. Each records the
+     * identifier it gave up, as a fork on arrival does, so that the library
+     * can say on its row which prototype it is a copy of -- but only where
+     * there is a column to record it in, which is not pedantry: this runs at a
+     * moment when there may not be. An administrator reaches it because the
+     * upgrade refused to proceed at the step *before* the one that adds the
+     * column, so the schema it repairs can have neither the index nor the
+     * record.
      *
      * Idempotent, so it may be called from an upgrade that reruns.
      *
@@ -1066,6 +1120,11 @@ class prototype_repository {
               FROM {" . self::PROTOTYPES . "}
           GROUP BY uuid
             HAVING COUNT(*) > 1");
+
+        $recordsforks = $DB->get_manager()->field_exists(
+            new \xmldb_table(self::PROTOTYPES),
+            new \xmldb_field('forkedfromuuid')
+        );
 
         $renamed = [];
         foreach ($duplicated as $uuid) {
@@ -1084,7 +1143,15 @@ class prototype_repository {
                 if ((int) $row->id === $keeper) {
                     continue;
                 }
-                $DB->set_field(self::PROTOTYPES, 'uuid', \core\uuid::generate(), ['id' => $row->id]);
+                // The same record a fork on arrival leaves, because this is
+                // the same event arriving late: the row is now a copy of
+                // whichever of the pair kept the identifier, and the library
+                // says so on its row.
+                $update = (object) ['id' => $row->id, 'uuid' => \core\uuid::generate()];
+                if ($recordsforks) {
+                    $update->forkedfromuuid = $uuid;
+                }
+                $DB->update_record(self::PROTOTYPES, $update);
                 $renamed[(int) $row->id] = $row->name;
             }
         }
@@ -1315,6 +1382,23 @@ class prototype_repository {
      * the invariants live here: the name is put through {@see free_name()}, and
      * every write to the two tables goes through this class.
      *
+     * **The identifier rule is applied here too**, for the same reason and one
+     * more. Every door that creates a prototype from something another site
+     * described arrives through this method, so asking
+     * {@see identifier_for_new_copy()} here is what makes it impossible to
+     * fork a copy without recording that it was forked: the caller used to
+     * replace the uuid before calling, which left the displaced identifier
+     * known only to the caller and so unrecorded. A fork that is not recorded
+     * cannot be seen afterwards at all -- the fresh identifier is random, and
+     * nothing else distinguishes the copy from a question type somebody wrote
+     * independently.
+     *
+     * A caller that means to create a *separate* identity whatever this site
+     * holds -- the import's *add as a new question type* choice -- generates
+     * its own uuid before calling, and so records no fork. That is right: the
+     * author chose it on a page that said what it would do, which is the
+     * telling a recorded fork exists to supply.
+     *
      * **The built-in and Site defaults flags are forced off** rather than taken
      * from the backup. The backup never writes either -- `collect_with_ancestors()`
      * stops at both, because every site installs its own and the restore
@@ -1326,8 +1410,9 @@ class prototype_repository {
      * it needs the restore's own mappings and a uuid lookup, which are the
      * restore plugin's business, not this class's.
      *
-     * @param \stdClass $record the prototype's identity: name, uuid, and the
-     *      created and modified stamps and users.
+     * @param \stdClass $record the prototype's identity: name, uuid as the
+     *      backup or file carried it, and the created and modified stamps and
+     *      users.
      * @param array $versions the version rows, oldest first. Each needs
      *      `version` and `overrides`, and may carry `parentid` (a local id or
      *      null), `summary`, `documentation`, `documentationformat`,
@@ -1355,11 +1440,17 @@ class prototype_repository {
 
         $transaction = $DB->start_delegated_transaction();
 
+        $arrivedwith = (string) ($record->uuid ?: \core\uuid::generate());
+        $uuid = $this->identifier_for_new_copy($arrivedwith);
+
         $now = time();
         $id = $DB->insert_record(self::PROTOTYPES, (object) [
             'name' => $this->free_name((string) $record->name, $courseid),
             'courseid' => $courseid,
-            'uuid' => (string) ($record->uuid ?: \core\uuid::generate()),
+            'uuid' => $uuid,
+            // Only where the rule actually moved it: a copy that keeps what it
+            // arrived with has not been forked from anything.
+            'forkedfromuuid' => $uuid === $arrivedwith ? null : $arrivedwith,
             'builtin' => 0,
             'issitedefaults' => 0,
             'currentversionid' => null,
@@ -2364,6 +2455,7 @@ class prototype_repository {
             name: $record->name,
             courseid: (int) $record->courseid,
             uuid: $record->uuid,
+            forkedfromuuid: $record->forkedfromuuid ?? null,
             builtin: (bool) $record->builtin,
             issitedefaults: (bool) ($record->issitedefaults ?? false),
             currentversion: $versionrecord ? $this->version_from_record($versionrecord) : null,

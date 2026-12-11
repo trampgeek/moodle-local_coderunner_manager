@@ -162,6 +162,13 @@ $string['importprototypes_intro'] = 'Adds the prototypes in an exported file to 
 $string['importrefused'] = 'Nothing was imported. Resolve the problems above and try again -- importing part of a library would leave it in a state neither site has.';
 $string['importunchangedwhy'] = 'The file holds exactly what is here already, support files included.';
 $string['importversion'] = 'Version {$a}';
+$string['forkedfrom'] = 'Independent copy';
+$string['forkedfrom_help'] = 'This question type arrived -- in a course restore, or in an imported file -- carrying the identifier of a question type this site already held, and an identifier names one question type per site. It was therefore given an identifier of its own, and is a separate question type from that moment: the two can be edited and versioned apart, and a later release of the original will no longer update this copy.
+
+Nothing is wrong with it, and nothing needs doing. Its questions resolve against it as they always did. Where you meant the two to be one question type, move its questions onto the original from *What depends on this* and delete this copy.';
+$string['forkedfromcourse'] = 'an independent copy of {$a->name} in {$a->course}';
+$string['forkedfromgone'] = 'an independent copy of a question type no longer on this site';
+$string['forkedfromsite'] = 'an independent copy of the site question type {$a}';
 $string['inheritsfromcourse'] = 'inherits from {$a->parent} in {$a->course}';
 $string['inheritsfromelsewhere'] = 'inherits from {$a}, in another course';
 $string['invalidjson'] = 'Not valid JSON. Every question built on this prototype merges this document, so it has to be readable as it stands.';
@@ -214,6 +221,7 @@ $string['prototypemanager_desc'] = 'Create and edit the prototypes that question
 $string['viewprototype'] = 'View prototype: {$a}';
 $string['builtinreadonly'] = 'This is a built-in prototype, shown read-only. A site administrator can edit it from the site prototypes page, where the first change splits it: the stock version moves to a copy that later CodeRunner releases go on updating, and this one keeps its name, its children and its questions. To build on it instead, make a child prototype and override only what differs.';
 $string['stockreadonly'] = '{$a} is CodeRunner\'s own copy of a built-in question type, kept when the built-in was split by an edit or an import, and shown read-only. Further edits or imports of the stock prototype are not allowed: later CodeRunner releases go on updating it, which is the point of the split. Change the prototype that inherits from it instead -- the one still holding the plain name -- since that is what a question resolves from.';
+$string['restoredname'] = '{$a} (restored)';
 $string['stockname'] = '{$a} (stock)';
 $string['builtinsplit'] = 'This was a built-in prototype. Your changes are kept in it, and the version CodeRunner ships has been copied to {$a}, which it inherits from. Future CodeRunner releases update that copy, and your changes continue to apply on top of it.';
 $string['splitfrombuiltin'] = 'Separated from the built-in prototype, which was copied to {$a}.';

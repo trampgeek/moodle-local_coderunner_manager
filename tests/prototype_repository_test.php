@@ -454,8 +454,9 @@ final class prototype_repository_test extends \advanced_testcase {
     }
 
     /**
-     * The stable identifier is not unique on a site, so lookups by it return
-     * every match for the caller to choose between by scope.
+     * An identifier names one prototype per site, so a lookup by it returns at
+     * most one holder, and a creating door asks for a fresh one rather than
+     * making a second (decision 40).
      */
     public function test_finding_by_uuid_returns_the_one_holder(): void {
         $other = (int) $this->getDataGenerator()->create_course()->id;
@@ -1072,6 +1073,92 @@ final class prototype_repository_test extends \advanced_testcase {
     }
 
     /**
+     * A copy that cannot keep its identifier records the one it gave up.
+     *
+     * The only record that a fork happened: the identifier it takes instead is
+     * random, and nothing else distinguishes the copy from a question type
+     * written independently here (decision 40). Asserted on
+     * `restore_prototype()` because that is the one door every prototype
+     * created from another site's description passes through -- the course
+     * restore and both import doors -- which is what makes an unrecorded fork
+     * impossible rather than merely unlikely.
+     */
+    public function test_a_forked_copy_records_the_identifier_it_gave_up(): void {
+        $other = (int) $this->getDataGenerator()->create_course()->id;
+        $original = $this->repo->create('held', $this->courseid, new override_set([], 'held'));
+
+        $copy = $this->repo->restore_prototype(
+            (object) ['name' => 'held', 'uuid' => $original->uuid],
+            [['version' => 1, 'overrides' => '{}']],
+            $other,
+            1
+        );
+
+        $this->assertNotSame($original->uuid, $copy->uuid, 'The copy must take an identifier of its own.');
+        $this->assertSame(
+            $original->uuid,
+            $copy->forkedfromuuid,
+            'The identifier it gave up is the whole of what makes the fork visible later.'
+        );
+        $this->assertTrue($copy->is_fork());
+        $this->assertSame(
+            $copy->forkedfromuuid,
+            $this->repo->get_or_fail($copy->id)->forkedfromuuid,
+            'And it has to be on the row, not only on the object just returned.'
+        );
+    }
+
+    /**
+     * A copy whose identifier is free keeps it, and is not a fork.
+     *
+     * The ordinary case -- the first restore of a course onto a site that has
+     * never seen its prototypes -- and worth pinning beside the one above,
+     * because a record that were always written would say nothing.
+     */
+    public function test_a_copy_that_keeps_its_identifier_is_not_a_fork(): void {
+        $restored = $this->repo->restore_prototype(
+            (object) ['name' => 'arrived', 'uuid' => 'e8e2a3c6-0000-4000-8000-000000000001'],
+            [['version' => 1, 'overrides' => '{}']],
+            $this->courseid,
+            1
+        );
+
+        $this->assertSame('e8e2a3c6-0000-4000-8000-000000000001', $restored->uuid);
+        $this->assertNull($restored->forkedfromuuid);
+        $this->assertFalse($restored->is_fork());
+    }
+
+    /**
+     * A restored prototype whose name is taken says so in its name.
+     *
+     * `python3 (restored)` rather than `python3 (2)`: the restore is the one
+     * door at which nobody is watching when the rename happens, so the name is
+     * the whole of what the library can say about it. An author who meets
+     * `python3 (2)` is left to guess whether they made it.
+     */
+    public function test_a_restored_name_says_it_was_restored(): void {
+        $this->assertSame(
+            'untaken',
+            $this->repo->name_for_restored_copy('untaken', $this->courseid),
+            'A free name arrives unmarked: there is nothing to explain.'
+        );
+
+        $this->repo->create('contested', $this->courseid, new override_set([], 'contested'));
+        $this->assertSame(
+            'contested (restored)',
+            $this->repo->name_for_restored_copy('contested', $this->courseid)
+        );
+
+        // The second restore of the same course, where the marked name is
+        // taken as well: the numeric suffix is still the fallback.
+        $this->repo->create('contested (restored)', $this->courseid, new override_set([], 'again'));
+        $this->assertSame(
+            'contested (restored) (2)',
+            $this->repo->name_for_restored_copy('contested', $this->courseid)
+        );
+    }
+
+    /**
      * Drop the unique index on `uuid`, so a test can manufacture duplicates.
      *
      * `make_uuids_unique()` exists for one moment only: a site upgrading to
@@ -1118,7 +1205,53 @@ final class prototype_repository_test extends \advanced_testcase {
             "The keeper's identifier must be untouched."
         );
         $this->assertNotSame($one->uuid, $this->repo->get_or_fail($two->id)->uuid);
+        $this->assertSame(
+            $one->uuid,
+            $this->repo->get_or_fail($two->id)->forkedfromuuid,
+            'A row the repair re-identifies is a fork, and the library says so from this record.'
+        );
         $this->assertSame([], $this->repo->make_uuids_unique(), 'And it is idempotent.');
+    }
+
+    /**
+     * The repair works on the schema it is actually run against.
+     *
+     * Which has neither the unique index nor `forkedfromuuid`: the upgrade
+     * refuses to proceed at the step that adds the index, and the step adding
+     * the column comes after it, so an administrator told to run the script
+     * runs it before either exists. Writing the record unconditionally would
+     * fail on exactly the one site that needs the repair, and the failure
+     * would be a stopped upgrade with a column name in it.
+     *
+     * **The column is put back in a `finally`**, unlike the index the helper
+     * above drops. A missing index changes nothing for any other test, while a
+     * missing column fails every later test that reads one -- which is what
+     * this test did when it was first written without the restore, and it
+     * reported as four unrelated failures elsewhere in the suite.
+     */
+    public function test_the_repair_runs_without_the_fork_column(): void {
+        global $DB;
+
+        $this->allow_duplicate_identifiers();
+        $dbman = $DB->get_manager();
+        $table = new \xmldb_table(prototype_repository::PROTOTYPES);
+        $field = new \xmldb_field('forkedfromuuid', XMLDB_TYPE_CHAR, '36', null, null, null, null, 'uuid');
+        $dbman->drop_field($table, $field);
+
+        try {
+            $one = $this->repo->create('first', (int) SITEID, new override_set([], 'first'));
+            $two = $this->repo->create('second', (int) SITEID, new override_set([], 'second'));
+            $DB->set_field(prototype_repository::PROTOTYPES, 'uuid', $one->uuid, ['id' => $two->id]);
+
+            $this->assertSame([$two->id => 'second'], $this->repo->make_uuids_unique());
+            $this->assertNotSame(
+                $one->uuid,
+                $DB->get_field(prototype_repository::PROTOTYPES, 'uuid', ['id' => $two->id]),
+                'The repair has to do its job whether or not it can record why.'
+            );
+        } finally {
+            $dbman->add_field($table, $field);
+        }
     }
 
     /**

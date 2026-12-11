@@ -301,6 +301,60 @@ function prototype_remote_parent_note(prototype $prototype): string {
 }
 
 /**
+ * That a row arrived as a copy that could not keep its identifier.
+ *
+ * **The only place a fork is visible at all**, and the reason the row records
+ * one (decision 40). An identifier names one prototype per site, so a restore
+ * or an import that would have created a second holder creates the copy with a
+ * fresh identifier instead; from that moment the two are separate question
+ * types, and a later release of the original will not reach this one. Both
+ * import doors say so before they act, but a course restore has nobody to say
+ * it to, and afterwards two rows of one name in two courses are
+ * indistinguishable from two question types somebody wrote independently.
+ *
+ * The prototype that kept the identifier is **named in plain text, not
+ * linked**, and its course is named whatever the viewer's rights there -- both
+ * for the reasons the remote-parent note above records. It may since have been
+ * deleted or re-identified, in which case the note says what is left to say:
+ * that the row is a copy of something that was here.
+ *
+ * The consequence is in the help rather than on the row, because it is the
+ * same four sentences on every such row and only the first reading of them is
+ * worth anything.
+ *
+ * @param prototype $prototype the prototype.
+ * @return string the rendered note, or an empty string where there is none.
+ */
+function prototype_fork_note(prototype $prototype): string {
+    global $repo, $OUTPUT;
+
+    if (!$prototype->is_fork()) {
+        return '';
+    }
+
+    $holder = $repo->find_by_uuid((string) $prototype->forkedfromuuid);
+    $holder = $holder ? reset($holder) : null;
+
+    if ($holder === null) {
+        $note = get_string('forkedfromgone', 'local_coderunner_manager');
+    } else if ($holder->is_site_prototype()) {
+        $note = get_string('forkedfromsite', 'local_coderunner_manager', s($holder->name));
+    } else {
+        $course = (new prototype_candidates())->course_name((int) $holder->courseid);
+        $note = get_string('forkedfromcourse', 'local_coderunner_manager', (object) [
+            'name' => s($holder->name),
+            'course' => $course === '' ? (string) $holder->courseid : s($course),
+        ]);
+    }
+
+    return html_writer::tag(
+        'small',
+        $note . ' ' . $OUTPUT->help_icon('forkedfrom', 'local_coderunner_manager'),
+        ['class' => 'text-muted ms-2 fw-normal']
+    );
+}
+
+/**
  * The actions cell for one prototype: an export and a Delete button, the
  * latter disabled with its reason where the prototype may not go.
  *
@@ -396,6 +450,11 @@ function print_prototype_row(
     if ($depth === 0) {
         $label .= prototype_remote_parent_note($prototype);
     }
+
+    // At every depth, unlike the note above: a fork is a fact about the row
+    // itself rather than about where it sits in the tree, and a forked copy
+    // can perfectly well be somebody's child.
+    $label .= prototype_fork_note($prototype);
 
     // Built-ins are created at site scope and stay there, even the stock copy
     // a split leaves behind, so saying so in the scope cell costs nothing and

@@ -217,6 +217,11 @@ final class backup_restore_test extends \advanced_testcase {
      * restore that is otherwise fine is worse than landing the prototype under
      * a name an author can change.
      *
+     * **The marker is a word and not a number**, because this is the one door
+     * at which nobody is watching: `contested (restored)` has already answered
+     * the author who wonders where the row came from, where `contested (2)`
+     * leaves them to guess whether they made it themselves.
+     *
      * The second half of this test is the clearest evidence that the question
      * side resolves through the **id mapping**: the name the question remembers
      * is the one the suffix has taken away, so a name-based link cannot reach
@@ -242,7 +247,7 @@ final class backup_restore_test extends \advanced_testcase {
 
         $created = $this->repo->find_one_by_uuid($prototype->uuid, $newcourseid);
         $this->assertNotNull($created, 'The name clash lost the prototype altogether.');
-        $this->assertSame('contested (2)', $created->name);
+        $this->assertSame('contested (restored)', $created->name);
         $this->assertNotSame($incumbent->uuid, $created->uuid, 'Two prototypes were conflated by their name.');
 
         // The question follows the prototype that travelled with it, under
@@ -858,6 +863,14 @@ final class backup_restore_test extends \advanced_testcase {
         $this->assertNotSame((int) $prototype->id, (int) $copy->id, 'It adopted the other course\'s prototype.');
         $this->assertSame($newcourseid, (int) $copy->courseid);
         $this->assertNotSame($prototype->uuid, $copy->uuid, 'The copy needs an identifier of its own.');
+        // And it records which identifier that was, which is the only thing
+        // that tells this copy from a question type somebody wrote here: the
+        // restore has nobody to report the fork to, so the row carries it.
+        $this->assertSame(
+            $prototype->uuid,
+            $copy->forkedfromuuid,
+            'The fork is invisible afterwards unless the restore records it.'
+        );
 
         // And the restored question uses the copy, which resolves as it did.
         $restoredid = $this->restored_question_id($questionid, $newcourseid);

@@ -292,8 +292,16 @@ class restore_local_coderunner_manager_plugin extends restore_local_plugin {
 
         // An identifier names one prototype per site (decision 40), so a copy
         // created where the site already holds that identifier takes a fresh
-        // one and is a question type of its own from here on.
-        $record->uuid = $repo->identifier_for_new_copy((string) ($record->uuid ?? ''));
+        // one and is a question type of its own from here on. Done inside
+        // `restore_prototype()`, which also records the identifier the copy
+        // gave up: a fork nobody watched happen is only visible afterwards
+        // because of that record.
+        //
+        // The name is this side's, because the marker it may need is about
+        // where the prototype came from and only a restore knows that. A name
+        // taken here becomes `python3 (restored)` rather than `python3 (2)`,
+        // which is the whole of what the library says about a conflict rename.
+        $record->name = $repo->name_for_restored_copy((string) ($record->name ?? ''), $courseid);
 
         $new = $repo->restore_prototype(
             $record,

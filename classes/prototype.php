@@ -38,6 +38,9 @@ final readonly class prototype {
      * @param string $name the label authors see.
      * @param int $courseid the course it belongs to, or SITEID for a site prototype.
      * @param string $uuid a stable identifier kept through export, backup and restore.
+     * @param string|null $forkedfromuuid the identifier this copy arrived with
+     *      and could not keep, because the site already held it; null for a
+     *      prototype that was not forked on arrival.
      * @param bool $builtin true for a prototype shipped with CodeRunner.
      * @param bool $issitedefaults true for the single Site defaults prototype.
      * @param prototype_version|null $currentversion the version to resolve against.
@@ -53,6 +56,7 @@ final readonly class prototype {
         public string $name,
         public int $courseid,
         public string $uuid,
+        public ?string $forkedfromuuid = null,
         public bool $builtin = false,
         public bool $issitedefaults = false,
         public ?prototype_version $currentversion = null,
@@ -80,6 +84,24 @@ final readonly class prototype {
      */
     public function parentid(): ?int {
         return $this->currentversion?->parentid;
+    }
+
+    /**
+     * Whether this prototype arrived as a copy that could not keep its
+     * identifier.
+     *
+     * An identifier names one prototype per site (decision 40), so a restore
+     * or an import that would have created a second holder creates the row
+     * with a fresh identifier instead -- and from that moment it is a separate
+     * question type, which a later release of the original will not reach. The
+     * two rows are otherwise indistinguishable from two types that were
+     * written independently, which is why the fork is recorded rather than
+     * merely done.
+     *
+     * @return bool true if it was forked on arrival.
+     */
+    public function is_fork(): bool {
+        return ($this->forkedfromuuid ?? '') !== '';
     }
 
     /**

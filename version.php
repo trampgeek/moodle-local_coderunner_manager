@@ -24,7 +24,7 @@
 
 defined('MOODLE_INTERNAL') || die();
 
-$plugin->version = 2026121101;
+$plugin->version = 2026121200;
 $plugin->requires = 2025041400; // Moodle 5.0.0 or later.
 // This plugin is part of CodeRunner 6 and is written against the question
 // type's `qtype_coderunner\v6` classes -- twelve of them, across eight files --
