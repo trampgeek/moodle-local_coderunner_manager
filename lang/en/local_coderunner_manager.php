@@ -241,6 +241,7 @@ $string['diffempty'] = 'empty';
 $string['viewdiff'] = 'See what changed';
 $string['supportfiles'] = 'Support files';
 $string['supportfiles_help'] = 'Files made available to every question that uses this prototype, alongside the question\'s own support files. A question\'s own file of the same name wins, and so does a nearer prototype\'s, so a child prototype can replace one of its parent\'s files without copying the rest.';
+$string['upgradeduplicateuuids'] = 'This site has {$a} question type identifier(s) held by more than one CodeRunner question type, and an identifier must now name only one. Run <code>php local/coderunner_manager/cli/make_uuids_unique.php</code> to see which they are, then again with <code>--execute</code> to give each extra copy an identifier of its own, and retry this upgrade.';
 $string['usageof'] = 'What depends on {$a}';
 $string['usageintro'] = '{$a->questions} questions in {$a->courses} courses depend on this prototype, directly or through its {$a->children} child prototypes. Changing it changes all of them.';
 $string['usagechildren'] = 'Child prototypes';

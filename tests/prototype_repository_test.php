@@ -457,17 +457,28 @@ final class prototype_repository_test extends \advanced_testcase {
      * The stable identifier is not unique on a site, so lookups by it return
      * every match for the caller to choose between by scope.
      */
-    public function test_finding_by_uuid_returns_every_copy(): void {
+    public function test_finding_by_uuid_returns_the_one_holder(): void {
         $other = (int) $this->getDataGenerator()->create_course()->id;
 
         $original = $this->repo->create('orig', $this->courseid, new override_set());
-        $copy = $this->repo->create('copy', $other, new override_set(), uuid: $original->uuid);
+        // A second holder of one identifier is what the unique index forbids
+        // (decision 40), and what `identifier_for_new_copy()` keeps every
+        // creating door from asking for.
+        $this->assertSame(
+            'nothing-holds-this',
+            $this->repo->identifier_for_new_copy('nothing-holds-this'),
+            'An identifier nobody holds is kept as it is.'
+        );
+        $fresh = $this->repo->identifier_for_new_copy($original->uuid);
+        $this->assertNotSame($original->uuid, $fresh, 'One already held must yield a new one.');
+        $copy = $this->repo->create('copy', $other, new override_set(), uuid: $fresh);
 
-        $found = array_keys($this->repo->find_by_uuid($original->uuid));
-
-        $this->assertCount(2, $found);
-        $this->assertContains($original->id, $found);
-        $this->assertContains($copy->id, $found);
+        $this->assertSame(
+            [$original->id],
+            array_keys($this->repo->find_by_uuid($original->uuid)),
+            'An identifier names one prototype per site.'
+        );
+        $this->assertSame([$copy->id], array_keys($this->repo->find_by_uuid($fresh)));
     }
 
     /**
@@ -1061,6 +1072,28 @@ final class prototype_repository_test extends \advanced_testcase {
     }
 
     /**
+     * Drop the unique index on `uuid`, so a test can manufacture duplicates.
+     *
+     * `make_uuids_unique()` exists for one moment only: a site upgrading to
+     * the release that adds the index, which by definition does not have it
+     * yet. So reproducing that schema is what testing the repair honestly
+     * requires -- not a way round the constraint, but the state the repair was
+     * written for. Moodle notices the schema change and rebuilds the test
+     * database afterwards, which costs this test a little time and nothing
+     * else.
+     */
+    private function allow_duplicate_identifiers(): void {
+        global $DB;
+
+        $dbman = $DB->get_manager();
+        $table = new \xmldb_table(prototype_repository::PROTOTYPES);
+        $unique = new \xmldb_index('uuid', XMLDB_INDEX_UNIQUE, ['uuid']);
+        if ($dbman->index_exists($table, $unique)) {
+            $dbman->drop_index($table, $unique);
+        }
+    }
+
+    /**
      * Duplicated identifiers are repaired, keeping one row per identifier.
      *
      * The preparation for the unique index: the lowest id keeps the identifier
@@ -1068,6 +1101,8 @@ final class prototype_repository_test extends \advanced_testcase {
      */
     public function test_duplicate_identifiers_are_repaired(): void {
         global $DB;
+
+        $this->allow_duplicate_identifiers();
 
         $one = $this->repo->create('first', (int) SITEID, new override_set([], 'first'));
         $two = $this->repo->create('second', (int) SITEID, new override_set([], 'second'));
@@ -1094,6 +1129,8 @@ final class prototype_repository_test extends \advanced_testcase {
      */
     public function test_a_builtin_keeps_its_identifier(): void {
         global $DB;
+
+        $this->allow_duplicate_identifiers();
 
         // The impostor is created first, so it holds the lower id: without the
         // built-in rule the ordinary lowest-id tie-break would keep *it* and

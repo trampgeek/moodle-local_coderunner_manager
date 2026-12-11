@@ -110,6 +110,53 @@ function xmldb_local_coderunner_manager_upgrade($oldversion): bool {
         upgrade_plugin_savepoint(true, 2026113002, 'local', 'coderunner_manager');
     }
 
+    if ($oldversion < 2026121101) {
+        // An identifier now names one prototype per site, enforced by the
+        // schema rather than by convention (decision 40). Every door that used
+        // to introduce a second holder now gives the copy a fresh identifier
+        // instead: both import doors, through
+        // `prototype_repository::identifier_for_new_copy()`, and the restore.
+        //
+        // **A site that already holds a pair is stopped here rather than
+        // repaired here.** The repair is a deliberate act -- it makes one of
+        // the two a separate question type, which a later release of the other
+        // will no longer update -- so it belongs to an administrator who can
+        // see what they are agreeing to, and `cli/make_uuids_unique.php`
+        // reports before it changes anything. What this must not do is let the
+        // `ADD UNIQUE INDEX` fail on its own, because a failed upgrade stops
+        // the whole site and says nothing about the remedy.
+        $duplicated = $DB->count_records_sql("
+            SELECT COUNT(*)
+              FROM (SELECT uuid
+                      FROM {local_coderunner_manager_prototypes}
+                  GROUP BY uuid
+                    HAVING COUNT(*) > 1) duplicated");
+        if ($duplicated > 0) {
+            throw new \moodle_exception(
+                'upgradeduplicateuuids',
+                'local_coderunner_manager',
+                '',
+                $duplicated
+            );
+        }
+
+        $table = new xmldb_table('local_coderunner_manager_prototypes');
+        // The old index is dropped first because `index_exists()` matches on
+        // the indexed fields and not on uniqueness, so it cannot tell the two
+        // apart. After the drop there is no index on `uuid` at all and the test
+        // below is honest; on a rerun the drop is skipped and the test finds
+        // the unique one already there.
+        $notunique = new xmldb_index('uuid', XMLDB_INDEX_NOTUNIQUE, ['uuid']);
+        if ($dbman->index_exists($table, $notunique)) {
+            $dbman->drop_index($table, $notunique);
+        }
+        $unique = new xmldb_index('uuid', XMLDB_INDEX_UNIQUE, ['uuid']);
+        if (!$dbman->index_exists($table, $unique)) {
+            $dbman->add_index($table, $unique);
+        }
+        upgrade_plugin_savepoint(true, 2026121101, 'local', 'coderunner_manager');
+    }
+
     // Checked on every upgrade rather than inside a version guard, because the
     // case it recovers from is a task that was lost, which carries no version
     // of its own. It queues nothing when the prototypes are present and every

@@ -324,21 +324,17 @@ class prototype_repository {
 
         $version = $builtin->currentversion;
 
-        // The stock copy takes the built-in's identity: its uuid, by which the
-        // installer will find it, and a name that says what it is.
-        $stock = $this->create(
-            $this->stock_name($builtin->name, $builtin->courseid),
-            $builtin->courseid,
-            $version ? $version->overrides : new \qtype_coderunner\v6\override_set([], $builtin->name),
-            $version?->parentid,
-            $version?->summary ?? '',
-            $version?->documentation ?? '',
-            true,
-            $builtin->uuid
-        );
-
-        // The prototype being edited is no longer stock. It is given a uuid of
-        // its own, so that the installer cannot mistake it for the built-in.
+        // **The edited row gives up the identifier before the stock copy takes
+        // it, and that order is load-bearing.** The two writes end where they
+        // always did -- the stock copy holding the built-in's uuid, by which
+        // the installer finds it, and the edited row holding one of its own --
+        // but doing the insert first left both rows holding the identifier for
+        // the rest of the transaction, which the unique index on `uuid`
+        // rejects outright (decision 40). Nothing reads between the two
+        // writes, so the swap costs nothing.
+        //
+        // `$builtin->uuid` is read from the object in hand and so is unaffected
+        // by the update below it.
         $DB->set_field_select(
             self::PROTOTYPES,
             'builtin',
@@ -352,6 +348,19 @@ class prototype_repository {
             \core\uuid::generate(),
             'id = :id',
             ['id' => $builtin->id]
+        );
+
+        // The stock copy takes the built-in's identity: its uuid, by which the
+        // installer will find it, and a name that says what it is.
+        $stock = $this->create(
+            $this->stock_name($builtin->name, $builtin->courseid),
+            $builtin->courseid,
+            $version ? $version->overrides : new \qtype_coderunner\v6\override_set([], $builtin->name),
+            $version?->parentid,
+            $version?->summary ?? '',
+            $version?->documentation ?? '',
+            true,
+            $builtin->uuid
         );
 
         // Re-parenting is a new version, because a prototype's parent is

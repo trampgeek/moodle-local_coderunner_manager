@@ -24,7 +24,7 @@
       </KEYS>
       <INDEXES>
         <INDEX NAME="courseid-name" UNIQUE="true" FIELDS="courseid, name"/>
-        <INDEX NAME="uuid" UNIQUE="false" FIELDS="uuid"/>
+        <INDEX NAME="uuid" UNIQUE="true" FIELDS="uuid"/>
       </INDEXES>
     </TABLE>
     <TABLE NAME="local_coderunner_manager_versions" COMMENT="One row per saved version of a prototype. Each row is complete; differences between versions are computed for display, not stored.">
