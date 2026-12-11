@@ -190,6 +190,8 @@ class import_plan {
      * @return string the rendered cell.
      */
     private static function action_cell(array $entry): string {
+        global $DB;
+
         $action = $entry['action'];
         $classes = [
             prototype_import::CREATE => 'bg-success',
@@ -218,6 +220,25 @@ class import_plan {
                     'name' => s($entry['name']),
                     'incoming' => s($entry['uuid']),
                     'local' => s((string) $entry['localuuid']),
+                ]),
+                'small text-muted'
+            );
+        }
+
+        if (!empty($entry['forkedfrom'])) {
+            // A create whose identifier is already held elsewhere on the site.
+            // Said on the row rather than in a notification, because which
+            // prototype it is matters and a notification would not say.
+            $holder = $entry['forkedfrom'];
+            $course = (int) $holder->courseid === (int) SITEID
+                ? get_string('scopesite', 'local_coderunner_manager')
+                : format_string(
+                    $DB->get_field('course', 'shortname', ['id' => $holder->courseid]) ?: ''
+                );
+            $cell .= \html_writer::div(
+                get_string('importforked', 'local_coderunner_manager', (object) [
+                    'name' => s($holder->name),
+                    'course' => s($course),
                 ]),
                 'small text-muted'
             );

@@ -136,6 +136,7 @@ $string['importfile_help'] = 'A Moodle XML file written by the <em>Export select
 
 A file of questions will not do: import that through Moodle\'s own question import instead.';
 $string['importfilegone'] = 'The uploaded file is no longer available. Please choose it again.';
+$string['importforked'] = 'This question type\'s identifier is already used by "{$a->name}" in {$a->course}, and an identifier names one question type per site. The copy will therefore arrive as a question type of its own, with a new identifier -- so a later release of "{$a->name}" will no longer update it.';
 $string['importheaderaction'] = 'What will happen';
 $string['importheaderfile'] = 'In the file';
 $string['importheaderhere'] = 'Here';
