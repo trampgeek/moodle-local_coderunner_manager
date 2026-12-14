@@ -534,7 +534,7 @@ final class backup_restore_test extends \advanced_testcase {
 
         $before = $DB->count_records('question', ['qtype' => 'coderunner']);
 
-        \core_courseformat\formatactions::cm((int) $this->course->id)->duplicate(cmid: (int) $quiz->cmid);
+        $this->duplicate_course_module((int) $quiz->cmid);
 
         $this->assertSame(
             $before,
@@ -542,6 +542,43 @@ final class backup_restore_test extends \advanced_testcase {
             'Duplicating the quiz copied its questions instead of reusing them, which is the bug '
                 . 'that grows a question bank exponentially.'
         );
+    }
+
+    /**
+     * Duplicate a course module, by whichever route this Moodle offers.
+     *
+     * `cmactions::duplicate()` arrived in **Moodle 5.2**: MDL-86858 implemented
+     * it on 10 November 2025, a month after 5.1 branched, and this plugin
+     * supports 5.0. The function it replaced is still present on every
+     * supported version, so the old route would serve throughout -- except
+     * that from 5.2 it carries a `#[\core\attribute\deprecated]` and calls
+     * `\core\deprecation::emit_deprecation()`, and an unexpected debugging
+     * message fails a Moodle unit test. So the version decides, as it does for
+     * `core\xml_parser` in the question type's own tests.
+     *
+     * **Found by CI rather than by reading**: this suite had never run on the
+     * 5.0 and 5.1 rows until the question type's workflow started running it
+     * on 14 December 2026, and it failed on both at once with *Call to
+     * undefined method core_courseformat\local\cmactions::duplicate()*.
+     *
+     * A `cm_info` is passed rather than a course-module record because both
+     * implementations want one: the 5.0 body reads `modname` and `name` off it,
+     * and the 5.2 wrapper re-resolves it through `get_fast_modinfo()` anyway.
+     *
+     * @param int $cmid the course module to duplicate.
+     */
+    private function duplicate_course_module(int $cmid): void {
+        global $CFG;
+
+        $cm = get_fast_modinfo($this->course)->get_cm($cmid);
+
+        if (method_exists(\core_courseformat\local\cmactions::class, 'duplicate')) {
+            \core_courseformat\formatactions::cm((int) $this->course->id)->duplicate(cmid: $cm->id);
+            return;
+        }
+
+        require_once($CFG->dirroot . '/course/lib.php');
+        duplicate_module($this->course, $cm);
     }
 
     /**
