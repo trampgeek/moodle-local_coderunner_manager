@@ -1109,6 +1109,39 @@ final class prototype_repository_test extends \advanced_testcase {
     }
 
     /**
+     * A prototype created as a copy records what it is a copy of.
+     *
+     * The library's *Duplicate* makes an ordinary prototype -- its own
+     * identifier, its own version 1 -- and the only thing distinguishing it
+     * from one written from scratch is this record, which is what the library
+     * reads to say *an independent copy of X*. Third door to the same field,
+     * after a fork on arrival and the repair.
+     */
+    public function test_a_created_copy_records_what_it_copied(): void {
+        $source = $this->repo->create('original', $this->courseid, new override_set([], 'original'));
+
+        $copy = $this->repo->create(
+            'original (copy)',
+            $this->courseid,
+            new override_set([], 'original (copy)'),
+            forkedfromuuid: $source->uuid
+        );
+
+        $this->assertNotSame($source->uuid, $copy->uuid, 'A copy is a question type of its own.');
+        $this->assertSame($source->uuid, $copy->forkedfromuuid);
+        $this->assertTrue($copy->is_fork());
+        $this->assertSame(
+            $source->uuid,
+            $this->repo->get_or_fail($copy->id)->forkedfromuuid,
+            'And the record has to be on the row, not only on the object returned.'
+        );
+        $this->assertNull(
+            $this->repo->get_or_fail($source->id)->forkedfromuuid,
+            'Copying must not mark the original as a copy of anything.'
+        );
+    }
+
+    /**
      * A copy whose identifier is free keeps it, and is not a fork.
      *
      * The ordinary case -- the first restore of a course onto a site that has

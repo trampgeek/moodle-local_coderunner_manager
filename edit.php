@@ -54,6 +54,12 @@ $parentid = optional_param('parentid', -1, PARAM_INT);
 // `restore` did, so that a bookmarked link from before cannot silently mean
 // something else.
 $fromversion = optional_param('fromversion', 0, PARAM_INT);
+// A prototype to duplicate, sent here by the library's *Duplicate* icon. The
+// page then opens as a *creation* filled from that prototype's current
+// version, so the author names and scopes the copy -- and can think better of
+// it -- before anything is written. Like `fromversion` it writes nothing of
+// itself and so needs no sesskey.
+$copyfrom = optional_param('copyfrom', 0, PARAM_INT);
 $publish = optional_param('publish', 0, PARAM_BOOL);
 $discard = optional_param('discard', 0, PARAM_BOOL);
 $diff = optional_param('diff', 0, PARAM_INT);
@@ -70,6 +76,23 @@ $repo = new prototype_repository();
 // exists. It has to happen here rather than after the capability checks below,
 // because those are made against the course the prototype itself belongs to.
 $prototype = $id ? $repo->get($id) : null;
+// The prototype being copied. Ignored when an id was given too, which would be
+// two requests in one: editing wins, because that is the page the author is
+// looking at.
+$source = (!$id && $copyfrom) ? $repo->get($copyfrom) : null;
+if ($copyfrom && !$id && $source === null) {
+    // The same courtesy as a stale edit link below: the row has gone, and the
+    // library is the page that always exists.
+    redirect(
+        new moodle_url(
+            '/local/coderunner_manager/index.php',
+            $courseid ? ['courseid' => $courseid] : []
+        ),
+        get_string('prototypenotfound', 'local_coderunner_manager', $copyfrom),
+        null,
+        \core\output\notification::NOTIFY_ERROR
+    );
+}
 if ($id && $prototype === null) {
     redirect(
         new moodle_url(
@@ -136,12 +159,20 @@ $isstock = $prototype && prototype_installer::is_stock_copy($prototype);
 $readonly = ($prototype && !prototype_candidates::may_edit($prototype)) || $isstock;
 
 $pageparams = $id ? ['id' => $id] : ['courseid' => $courseid];
+if ($source) {
+    // Carried on the form's own action, so that it survives the no-submit
+    // reloads the scope menus make and is still here when the form is saved:
+    // without it the copy would be written with no record of what it copied.
+    $pageparams['copyfrom'] = $source->id;
+}
 $url = new moodle_url('/local/coderunner_manager/edit.php', $pageparams);
 $listurl = new moodle_url('/local/coderunner_manager/index.php', $courseid == SITEID ? [] : ['courseid' => $courseid]);
 
 $PAGE->set_url($url);
 $PAGE->set_context($context);
-if (!$prototype) {
+if ($source) {
+    $title = get_string('copyprototype', 'local_coderunner_manager', $source->name);
+} else if (!$prototype) {
     $title = get_string('newprototype', 'local_coderunner_manager');
 } else if ($readonly) {
     $title = get_string('viewprototype', 'local_coderunner_manager', $prototype->name);
@@ -159,7 +190,11 @@ $PAGE->navbar->add($title);
 // form opens on it, nothing is written, and saving appends it as a new
 // version. Moodle's question history works exactly this way, which is the
 // reason this does.
-$editing = $prototype?->draftversion ?? $prototype?->currentversion;
+// A copy is filled from the source's *published* version, not its draft: the
+// row the author pressed Duplicate on shows the published one, and an
+// unpublished draft is somebody's unfinished work rather than the type as it
+// stands.
+$editing = $prototype?->draftversion ?? $prototype?->currentversion ?? $source?->currentversion;
 // Not while a draft is outstanding. The history offers no link in that case --
 // see history_table::render() for why -- but the parameter is a plain GET with
 // no sesskey, so a bookmark, the back button or a reload after saving a draft
@@ -233,9 +268,10 @@ $useace = (bool) $resolved->get('useace');
 // version's files. A prototype being created has none, and a draft area with
 // no source is simply empty.
 $draftid = file_get_submitted_draft_itemid('supportfiles');
+$filesource = $prototype ?? $source;
 file_prepare_draft_area(
     $draftid,
-    $prototype ? $repo->file_contextid($prototype) : $context->id,
+    $filesource ? $repo->file_contextid($filesource) : $context->id,
     prototype_repository::COMPONENT,
     prototype_repository::FILEAREA,
     // Seeded from the version being edited, draft included: a version carries
@@ -265,6 +301,24 @@ $form = new prototype_form($url, [
 ]);
 
 $defaults = ['supportfiles' => $draftid];
+if ($source && $editing) {
+    // Everything the source's current version holds, under a name that is
+    // free in the scope the copy will land in. The author renames it in the
+    // form more often than not, which is the point of filling the form rather
+    // than writing the row: the marker is a starting point, not a decision.
+    $defaults['name'] = $repo->free_name(
+        get_string('copyname', 'local_coderunner_manager', $source->name),
+        $courseid
+    );
+    $defaults['summary'] = $editing->summary;
+    $defaults['documentation'] = [
+        'text' => $editing->documentation,
+        'format' => $editing->documentationformat,
+    ];
+    // Offered, not imposed, as the restored-version message below is: it is
+    // the author's note to write, and this is what the version is.
+    $defaults['commitmessage'] = get_string('copiedfrom', 'local_coderunner_manager', $source->name);
+}
 if ($fromversion && $editing) {
     // Offered rather than imposed: the author came here to bring a version
     // back, and this is what that is, but it is their message to write.
@@ -388,7 +442,16 @@ if (!$readonly && ($data = $form->get_data())) {
             '',
             false,
             $submittedfiles,
-            $documentationformat
+            $documentationformat,
+            // What this is a copy of, where it is one. The copy carries an
+            // identifier of its own -- it is a separate question type from the
+            // moment it is made, and a later release of the original will not
+            // reach it -- so the library's row says where it came from.
+            forkedfromuuid: $source?->uuid,
+            // A prototype written from scratch has no previous state to
+            // describe, so this is empty for one; a copy says what it is a
+            // copy of, which is the only record of that once it is renamed.
+            commitmessage: $source ? $data->commitmessage : ''
         );
     }
 
@@ -431,6 +494,16 @@ if ($diff && $prototype) {
     exit;
 }
 
+if ($source) {
+    // What a duplicate is, said once and where the author is deciding, rather
+    // than as a help icon beside every row of the library: the consequence --
+    // that the copy stops following the original from this moment -- is the
+    // part worth reading, and it is only worth reading here.
+    echo $OUTPUT->notification(
+        get_string('copyintro', 'local_coderunner_manager', $source->name),
+        'notifymessage'
+    );
+}
 if ($fromversion && !$readonly && $editing) {
     echo $OUTPUT->notification(
         get_string('editingversion', 'local_coderunner_manager', $fromversion),

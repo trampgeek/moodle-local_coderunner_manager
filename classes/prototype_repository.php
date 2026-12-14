@@ -1283,6 +1283,16 @@ class prototype_repository {
      * @param string $uuid a stable identifier, generated if not supplied.
      * @param bool $issitedefaults true for the single Site defaults prototype.
      * @param \stored_file[] $files support files for the first version.
+     * @param int $documentationformat the documentation's text format.
+     * @param string|null $forkedfromuuid the identifier of the prototype this
+     *      one is a copy of, where it is one; null for a prototype written
+     *      here. A record of provenance, which the library reads to say *an
+     *      independent copy of X*; it plays no part in resolution.
+     * @param string $commitmessage what the first version records about why it
+     *      exists. Empty for a prototype written from scratch, where there is
+     *      no previous state to describe a change from; the library's
+     *      *Duplicate* writes *Copy of X* here, which is the only place that
+     *      fact is visible once the copy has been renamed.
      * @return prototype the new prototype, with its first version.
      * @throws \moodle_exception if the name clashes or the parent does not exist.
      */
@@ -1297,7 +1307,9 @@ class prototype_repository {
         string $uuid = '',
         bool $issitedefaults = false,
         array $files = [],
-        int $documentationformat = FORMAT_HTML
+        int $documentationformat = FORMAT_HTML,
+        ?string $forkedfromuuid = null,
+        string $commitmessage = ''
     ): prototype {
         global $DB, $USER;
 
@@ -1329,6 +1341,13 @@ class prototype_repository {
             'uuid' => $uuid !== ''
                 ? $uuid
                 : ($builtin ? prototype_installer::builtin_uuid($name) : \core\uuid::generate()),
+            // Where this row is a copy of one the site already holds, the
+            // identifier it is a copy *of*: the library says so on its row,
+            // and nothing else could, since the uuid above is its own. Set by
+            // the library's *Duplicate*, as it is by a fork on arrival
+            // {@see restore_prototype()} and by the repair
+            // {@see make_uuids_unique()} -- one meaning, three doors.
+            'forkedfromuuid' => $forkedfromuuid ?: null,
             'builtin' => $builtin ? 1 : 0,
             'issitedefaults' => $issitedefaults ? 1 : 0,
             'currentversionid' => null,
@@ -1347,7 +1366,7 @@ class prototype_repository {
             $summary,
             $documentation,
             $documentationformat,
-            '',
+            $commitmessage,
             $now
         );
         if ($files) {

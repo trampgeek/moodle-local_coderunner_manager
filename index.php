@@ -377,10 +377,37 @@ function prototype_fork_note(prototype $prototype): string {
 function prototype_actions_cell(prototype $prototype, array $counts, moodle_url $pageurl): string {
     global $repo, $OUTPUT;
 
+    // **Duplicate comes before the capability test, and deliberately.** It is
+    // a read of this prototype and a *create* in the scope the viewer is
+    // browsing, which the page itself has already required the capability for;
+    // whether this particular prototype is theirs to change does not come into
+    // it. That is what makes it the answer to "I want a variant of a built-in"
+    // and of another course's type, neither of which may be edited.
+    //
+    // *Site defaults* is the one row it is not offered on: a second one cannot
+    // exist ({@see prototype_repository::restore_prototype()} forces the flag
+    // off), so a copy of it would be an ordinary prototype wearing its name
+    // and its summary, which is a trap rather than a shortcut.
+    $actions = '';
+    if (!$prototype->issitedefaults) {
+        $actions = $OUTPUT->action_icon(
+            new moodle_url('/local/coderunner_manager/edit.php', [
+                'copyfrom' => $prototype->id,
+                // The scope the copy starts in is where the viewer is
+                // standing, not where the original lives: a teacher
+                // duplicating a site prototype is making their course's own.
+                'courseid' => $pageurl->param('courseid') ?: SITEID,
+            ]),
+            new pix_icon('t/copy', get_string('duplicateprototype', 'local_coderunner_manager')),
+            null,
+            ['class' => 'mx-1']
+        );
+    }
+
     if (!prototype_candidates::may_edit($prototype)) {
         // Not theirs to change, so not theirs to delete; the row still shows
         // what the prototype is and what depends on it.
-        return '';
+        return $actions;
     }
 
     $label = get_string('deleteprototype', 'local_coderunner_manager');
@@ -392,7 +419,7 @@ function prototype_actions_cell(prototype $prototype, array $counts, moodle_url 
         // not see, which the author said on 27 November. Red against grey at
         // half opacity is a difference nobody has to look for, and it does not
         // rely on colour alone, since the live one is a link and this is not.
-        return html_writer::tag(
+        return $actions . html_writer::tag(
             'span',
             $OUTPUT->pix_icon('t/delete', '', 'moodle', ['aria-hidden' => 'true']),
             [
@@ -410,7 +437,7 @@ function prototype_actions_cell(prototype $prototype, array $counts, moodle_url 
     // table of actions in Moodle and inherits whatever a theme does to them.
     // The word *Delete* is the link's accessible name rather than its text,
     // which is what `action_icon()` does with it.
-    return $OUTPUT->action_icon(
+    return $actions . $OUTPUT->action_icon(
         new moodle_url($pageurl, ['delete' => $prototype->id]),
         new pix_icon('t/delete', $label),
         null,

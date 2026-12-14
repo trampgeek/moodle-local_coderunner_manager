@@ -104,6 +104,13 @@ $string['prototypehasquestions'] = 'Prototype "{$a->name}" cannot be deleted bec
 $string['prototypeinuse'] = 'Prototype "{$a}" cannot be deleted because other prototypes derive from it.';
 $string['prototypenotfound'] = 'There is no CodeRunner prototype with id {$a}.';
 $string['commitmessage'] = 'What changed';
+$string['copiedfrom'] = 'Copy of {$a}.';
+$string['copyname'] = '{$a} (copy)';
+$string['copyprototype'] = 'Duplicate {$a}';
+$string['copyintro'] = 'This will create a new question type that starts out identical to "{$a}" -- the same settings, summary, documentation and support files, under the same parent -- once you save. Nothing has been written yet, so change the name and the scope to suit before you do.
+
+The copy gets an identifier of its own and is a separate question type from that moment: later changes to "{$a}" will not reach it, including the improvements a new CodeRunner release brings to a built-in. If what you want is a variant that keeps following the original, cancel and make a child of it instead, overriding only the fields that differ.';
+$string['duplicateprototype'] = 'Duplicate';
 $string['commitmessage_help'] = 'A short note saying what this version changes and why. It appears in the change history beside the version, so that someone comparing two versions can see the intent as well as the difference.';
 $string['documentation'] = 'Documentation';
 $string['documentation_help'] = 'The guidance question authors see when they choose this prototype – the information that used to be provided via the prototype question text in CodeRunner version 5.';

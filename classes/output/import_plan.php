@@ -245,10 +245,15 @@ class import_plan {
         }
 
         if ($action === prototype_import::UNCHANGED) {
+            // The explanation, and then the choices after all: *add as a new
+            // question type* is the one answer worth giving to a file that
+            // holds what is here already, and it is how an exported type is
+            // used to duplicate one. Offering nothing here is what made an
+            // export-and-reimport round trip appear to do nothing at all.
             return $cell . \html_writer::div(
                 get_string('importunchangedwhy', 'local_coderunner_manager'),
                 'small text-muted'
-            );
+            ) . self::choices($entry);
         }
 
         if ($action !== prototype_import::VERSION) {
