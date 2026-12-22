@@ -972,6 +972,55 @@ final class prototype_repository_test extends \advanced_testcase {
     }
 
     /**
+     * A course's pass trims that course's own types and nothing else.
+     *
+     * The rule the scoped pass exists for: a teacher who may manage
+     * prototypes in their own course may prune the history of a type they
+     * wrote, and must not reach a site type they can only build on. Seeing a
+     * type is not owning it.
+     */
+    public function test_pruning_a_course_leaves_the_site_library_alone(): void {
+        $course = $this->getDataGenerator()->create_course();
+        $mine = $this->versions_of('mine', 5, $course->id);
+        $theirs = $this->versions_of('theirs', 5);
+
+        $done = $this->repo->prune_histories_for_course($course->id, 2);
+
+        $this->assertSame(
+            ['versions' => 3, 'prototypes' => 1],
+            $done,
+            'Only the course\'s own prototype should have lost anything.'
+        );
+        $this->assertCount(2, $this->repo->history($mine->id), 'The course\'s own type kept the wrong number.');
+        $this->assertCount(
+            5,
+            $this->repo->history($theirs->id),
+            'A site type must survive a course pruning its own library.'
+        );
+    }
+
+    /**
+     * What a course owns is not what a course may use.
+     *
+     * {@see prototype_repository::list_for_course()} adds the site prototypes,
+     * because it answers *what may this course build on*. The scoped
+     * maintenance pass needs the other question, and the two must not be
+     * confused: answering the first would let a course trim the site's
+     * history.
+     */
+    public function test_owned_by_course_excludes_what_the_course_only_borrows(): void {
+        $course = $this->getDataGenerator()->create_course();
+        $mine = $this->versions_of('mine', 1, $course->id);
+        $theirs = $this->versions_of('theirs', 1);
+
+        $owned = $this->repo->owned_by_course($course->id);
+        $usable = $this->repo->list_for_course($course->id);
+
+        $this->assertSame([$mine->id], array_keys($owned), 'Only the course\'s own.');
+        $this->assertArrayHasKey($theirs->id, $usable, 'The site type is still one it may build on.');
+    }
+
+    /**
      * Keeping fewer than one version is a programming error, not a wipe.
      */
     public function test_pruning_refuses_to_keep_nothing(): void {
@@ -1005,10 +1054,11 @@ final class prototype_repository_test extends \advanced_testcase {
      *
      * @param string $name the prototype name.
      * @param int $count how many versions it should end up with.
+     * @param int $courseid the course to create it in; the site by default.
      * @return \local_coderunner_manager\prototype the prototype.
      */
-    private function versions_of(string $name, int $count) {
-        $prototype = $this->repo->create($name, SITEID, new override_set(['template' => 'V1'], $name));
+    private function versions_of(string $name, int $count, int $courseid = SITEID) {
+        $prototype = $this->repo->create($name, $courseid, new override_set(['template' => 'V1'], $name));
         for ($v = 2; $v <= $count; $v++) {
             $prototype = $this->repo->save_new_version(
                 $this->repo->get_or_fail($prototype->id),

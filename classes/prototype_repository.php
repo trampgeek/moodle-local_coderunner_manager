@@ -1931,6 +1931,27 @@ class prototype_repository {
     }
 
     /**
+     * The prototypes a course owns, and nothing it merely borrows.
+     *
+     * Distinct from {@see list_for_course()}, which adds the site prototypes
+     * because it answers *what may this course build on*. This answers *what
+     * is this course's to maintain*, which is what a scoped maintenance pass
+     * needs: a teacher who may manage prototypes in their own course may prune
+     * the history of a type they wrote, and must not reach a site type they
+     * can only see.
+     *
+     * @param int $courseid the course, or SITEID for the site's own.
+     * @return prototype[] prototypes, keyed by id, ordered by name.
+     */
+    public function owned_by_course(int $courseid): array {
+        global $DB;
+
+        return $this->prototypes_from_records(
+            $DB->get_records(self::PROTOTYPES, ['courseid' => $courseid], 'name ASC')
+        );
+    }
+
+    /**
      * Every prototype on the site, whatever course owns it.
      *
      * For the maintenance passes that are about the installation rather than
@@ -2056,17 +2077,51 @@ class prototype_repository {
      *      many prototypes lost any.
      */
     public function prune_all_histories(int $keep): array {
+        return $this->prune_histories_of($this->all_prototypes(), $keep);
+    }
+
+    /**
+     * Prune the prototypes one course owns, and say what that came to.
+     *
+     * The scoped half of {@see prune_all_histories()}, for the teacher who
+     * wrote a type in their own course and has edited it a dozen times. It
+     * takes {@see owned_by_course()} rather than {@see list_for_course()}, so
+     * the site prototypes the course can build on are not touched: seeing a
+     * type is not owning it, and a course's management capability says nothing
+     * about the site's library.
+     *
+     * @param int $courseid the course whose own prototypes to prune.
+     * @param int $keep how many of the newest versions each should keep.
+     * @return array{versions: int, prototypes: int} versions removed, and how
+     *      many prototypes lost any.
+     */
+    public function prune_histories_for_course(int $courseid, int $keep): array {
+        return $this->prune_histories_of($this->owned_by_course($courseid), $keep);
+    }
+
+    /**
+     * Prune each of the given prototypes, and total up what went.
+     *
+     * The loop both public prune methods share, so that the scope is the only
+     * thing that differs between them.
+     *
+     * @param prototype[] $prototypes the prototypes to prune.
+     * @param int $keep how many of the newest versions each should keep.
+     * @return array{versions: int, prototypes: int} versions removed, and how
+     *      many prototypes lost any.
+     */
+    private function prune_histories_of(array $prototypes, int $keep): array {
         $versions = 0;
-        $prototypes = 0;
-        foreach ($this->all_prototypes() as $prototype) {
+        $pruned = 0;
+        foreach ($prototypes as $prototype) {
             $went = $this->prune_history($prototype, $keep);
             if ($went > 0) {
                 $versions += $went;
-                $prototypes++;
+                $pruned++;
             }
         }
 
-        return ['versions' => $versions, 'prototypes' => $prototypes];
+        return ['versions' => $versions, 'prototypes' => $pruned];
     }
 
     /**

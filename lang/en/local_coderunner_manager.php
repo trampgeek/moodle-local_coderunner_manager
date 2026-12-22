@@ -91,6 +91,7 @@ $string['selectall'] = 'Select all';
 $string['selectnone'] = 'Select none';
 $string['prunehistory'] = 'Prune prototype history';
 $string['prunehistory_intro'] = 'Prototype change history grows with every save and nothing removes it. This trims each prototype back to its most recent versions, keeping in every case the published version and any unpublished draft, whether or not they fall inside the number below. The table shows exactly what would go; nothing is removed until you press the button under it.';
+$string['prunehistory_intro_course'] = 'Only the question types this course owns are listed. Site-wide types are not touched here, even where this course builds on them: seeing a type is not owning it, and their history belongs to whoever maintains the site library.';
 $string['prunehistorybutton'] = 'Prune these histories';
 $string['prunehistorydone'] = 'Removed {$a->versions} version(s) from {$a->prototypes} prototype(s).';
 $string['prunehistorykeep'] = 'Versions to keep for each prototype';

@@ -31,19 +31,28 @@ require_once($CFG->dirroot . '/question/type/coderunner/questiontype.php');
 // The page is its own dry run. Design section 9 asks for a prune script "like
 // the existing script for removing old question versions", and that one offers
 // a preview button beside a delete button. Here the table of what would go
-// *is* the page: an administrator cannot reach the button without having been
-// shown the count, which is the property the preview button exists to give.
+// *is* the page: nobody can reach the button without having been shown the
+// count, which is the property the preview button exists to give.
 // Changing how many to keep re-shows it, so the number can be tried before it
 // is used.
 //
-// Site administrators only. A prototype's history is read by anyone who may
-// see the prototype, but trimming it is a site-wide maintenance act across
-// every course's library, and the capability is declared at course level --
-// which governs where it can be overridden rather than what it may reach.
-require_login();
-$context = context_system::instance();
+// Scoped like the library it is reached from: with a course id it trims that
+// course's own prototypes, and a teacher who may manage prototypes there may
+// do it -- a type they wrote and have edited a dozen times is theirs to tidy,
+// and pruning its history is strictly less than the deletion they can already
+// perform. Without one it is the site's own library plus every course's, which
+// is a maintenance pass over the installation and stays with administrators.
+$courseid = optional_param('courseid', 0, PARAM_INT);
+$sitewide = !$courseid || $courseid == SITEID;
+if ($sitewide) {
+    require_login();
+    $context = context_system::instance();
+} else {
+    require_login($courseid);
+    $context = context_course::instance($courseid);
+}
 require_capability('qtype/coderunner:management', $context);
-if (!is_siteadmin()) {
+if ($sitewide && !is_siteadmin()) {
     throw new moodle_exception('siteprototypesareadminonly', 'local_coderunner_manager');
 }
 
@@ -53,8 +62,9 @@ const DEFAULT_KEEP = 10;
 $keep = max(1, optional_param('keep', DEFAULT_KEEP, PARAM_INT));
 $confirm = optional_param('confirm', 0, PARAM_BOOL);
 
-$url = new moodle_url('/local/coderunner_manager/prunehistory.php');
-$listurl = new moodle_url('/local/coderunner_manager/index.php');
+$scopeparams = $sitewide ? [] : ['courseid' => $courseid];
+$url = new moodle_url('/local/coderunner_manager/prunehistory.php', $scopeparams);
+$listurl = new moodle_url('/local/coderunner_manager/index.php', $scopeparams);
 
 $PAGE->set_url($url);
 $PAGE->set_context($context);
@@ -65,18 +75,24 @@ $PAGE->navbar->add(get_string('prunehistory', 'local_coderunner_manager'));
 
 $repo = new prototype_repository();
 
-// Every prototype on the site, course libraries included: pruning is a
-// maintenance pass over the whole installation, and a history that has grown
-// is as likely to be a course's as the site's.
-$prototypes = $repo->all_prototypes();
+// Site-wide, every prototype on the site with the course libraries included,
+// because the maintenance pass is over the whole installation and a history
+// that has grown is as likely to be a course's as the site's. In a course,
+// only what that course owns -- not what `list_for_course()` would add, since
+// the site prototypes it may build on are not its to trim.
+$prototypes = $sitewide
+    ? $repo->all_prototypes()
+    : $repo->owned_by_course($courseid);
 
 if ($confirm) {
     require_sesskey();
 
-    $done = $repo->prune_all_histories($keep);
+    $done = $sitewide
+        ? $repo->prune_all_histories($keep)
+        : $repo->prune_histories_for_course($courseid, $keep);
 
     redirect(
-        new moodle_url($url, ['keep' => $keep]),
+        new moodle_url($url, $scopeparams + ['keep' => $keep]),
         $done['versions'] > 0
             ? get_string('prunehistorydone', 'local_coderunner_manager', (object) [
                 'versions' => $done['versions'],
@@ -109,11 +125,20 @@ foreach ($prototypes as $prototype) {
 
 echo $OUTPUT->header();
 echo html_writer::tag('p', get_string('prunehistory_intro', 'local_coderunner_manager'));
+if (!$sitewide) {
+    // Worth saying, because the library this page is reached from lists the
+    // site prototypes alongside the course's own, so their absence here would
+    // otherwise read as a fault.
+    echo html_writer::tag('p', get_string('prunehistory_intro_course', 'local_coderunner_manager'));
+}
 
 // The control for how many to keep, which re-renders the table rather than
 // pruning: a GET, because looking costs nothing and the result is worth a
 // bookmark.
 echo html_writer::start_tag('form', ['method' => 'get', 'action' => $url->out(false), 'class' => 'mb-3']);
+if (!$sitewide) {
+    echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'courseid', 'value' => $courseid]);
+}
 echo html_writer::tag('label', get_string('prunehistorykeep', 'local_coderunner_manager'), [
     'for' => 'id_keep',
     'class' => 'me-2',
@@ -144,29 +169,40 @@ if (!$rows) {
 
 $table = new html_table();
 $table->attributes['class'] = 'table table-sm table-striped';
-$table->head = [
-    get_string('headerprototype', 'local_coderunner_manager'),
-    get_string('headerscope', 'local_coderunner_manager'),
-    get_string('prunehistoryremoving', 'local_coderunner_manager'),
-    get_string('prunehistoryremaining', 'local_coderunner_manager'),
-];
+$table->head = array_merge(
+    [get_string('headerprototype', 'local_coderunner_manager')],
+    $sitewide ? [get_string('headerscope', 'local_coderunner_manager')] : [],
+    [
+        get_string('prunehistoryremoving', 'local_coderunner_manager'),
+        get_string('prunehistoryremaining', 'local_coderunner_manager'),
+    ]
+);
 foreach ($rows as $row) {
     $prototype = $row['prototype'];
-    $table->data[] = [
-        html_writer::link(
-            new moodle_url('/local/coderunner_manager/edit.php', ['id' => $prototype->id]),
-            s($prototype->name)
-        ),
-        $prototype->is_site_prototype()
-            ? get_string('scopesite', 'local_coderunner_manager')
-            : format_string($DB->get_field('course', 'shortname', ['id' => $prototype->courseid])),
-        get_string('prunehistoryrange', 'local_coderunner_manager', (object) [
-            'count' => $row['going'],
-            'from' => $row['oldest'],
-            'to' => $row['newest'],
-        ]),
-        $row['remaining'],
-    ];
+    $table->data[] = array_merge(
+        [
+            html_writer::link(
+                new moodle_url('/local/coderunner_manager/edit.php', ['id' => $prototype->id]),
+                s($prototype->name)
+            ),
+        ],
+        // Constant in a course, where every row is that course's own.
+        $sitewide
+            ? [
+                $prototype->is_site_prototype()
+                    ? get_string('scopesite', 'local_coderunner_manager')
+                    : format_string($DB->get_field('course', 'shortname', ['id' => $prototype->courseid])),
+            ]
+            : [],
+        [
+            get_string('prunehistoryrange', 'local_coderunner_manager', (object) [
+                'count' => $row['going'],
+                'from' => $row['oldest'],
+                'to' => $row['newest'],
+            ]),
+            $row['remaining'],
+        ]
+    );
 }
 echo html_writer::table($table);
 
@@ -180,7 +216,7 @@ echo $OUTPUT->notification(
 
 echo html_writer::div(
     $OUTPUT->single_button(
-        new moodle_url($url, ['keep' => $keep, 'confirm' => 1, 'sesskey' => sesskey()]),
+        new moodle_url($url, $scopeparams + ['keep' => $keep, 'confirm' => 1, 'sesskey' => sesskey()]),
         get_string('prunehistorybutton', 'local_coderunner_manager')
     ) . $OUTPUT->single_button($listurl, get_string('cancel'), 'get'),
     'd-flex gap-2'
