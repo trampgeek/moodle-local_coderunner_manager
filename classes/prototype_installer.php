@@ -631,6 +631,28 @@ class prototype_installer {
             }
         }
 
+        // A shipped type the site holds but has never flagged, which is the
+        // state an import leaves behind: the importer has no notion of
+        // creating a built-in, so a file supplying a type the site does not
+        // yet have creates an ordinary prototype carrying the shipped uuid.
+        // Nothing found it again afterwards -- find_by_uuid() above returns
+        // only a flagged row, by design -- so the name clash below skipped it
+        // on every later run and the flag could never come back.
+        //
+        // Reached only when no flagged row carries the uuid, which is what
+        // makes it safe for a split: split_builtin() leaves the shipped uuid
+        // on the stock copy and that copy is flagged, so an administrator's
+        // own copy of a built-in is never dragged back into being one.
+        if ($existing === null && $builtin && $uuid !== '') {
+            foreach ($this->repo->find_by_uuid($uuid) as $candidate) {
+                if ((int) $candidate->courseid === $courseid) {
+                    $this->repo->mark_builtin($candidate);
+                    $existing = $this->repo->get($candidate->id);
+                    break;
+                }
+            }
+        }
+
         if ($existing === null) {
             if ($this->repo->name_clash($name, $courseid) !== null) {
                 // A name taken elsewhere in the scope that this run cannot

@@ -447,6 +447,34 @@ class prototype_repository {
     }
 
     /**
+     * Mark a prototype as one CodeRunner ships.
+     *
+     * Used only to repair a shipped type that is not flagged as built-in,
+     * which is a state an import can leave behind: the importer has no notion
+     * of creating a built-in, so a file supplying a type the site does not yet
+     * have creates an ordinary prototype carrying the shipped uuid. Before
+     * this existed nothing put the flag back, because the installer writes
+     * `builtin` only when it creates a row, and every later run took the
+     * update path instead.
+     *
+     * Keying the repair on the shipped uuid is what makes it safe for a split.
+     * {@see split_builtin()} gives the edited row a uuid of its own and hands
+     * the shipped one to the stock copy, so the shipped uuid always names the
+     * row that should carry the flag, and an administrator's own copy is never
+     * dragged back into being a built-in.
+     *
+     * Like {@see adopt_uuid()} this is identity rather than content, so it is
+     * a field update and not a new version.
+     *
+     * @param prototype $prototype the prototype to flag.
+     */
+    public function mark_builtin(prototype $prototype): void {
+        global $DB;
+
+        $DB->set_field(self::PROTOTYPES, 'builtin', 1, ['id' => $prototype->id]);
+    }
+
+    /**
      * A free name for the stock copy of a built-in.
      *
      * @param string $name the built-in's name.
